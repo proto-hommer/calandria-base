@@ -35,22 +35,34 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     app = FastAPI(title="Calandria Base", docs_url=None, redoc_url=None)
     clients: set[asyncio.Queue] = set()
     loop: dict = {}
-    OPEN = {"/login", "/static/style.css"}
-    # Lo único que ve un usuario del bot: el asistente.
-    BOT_PATHS = {"/asistente", "/api/ask", "/api/me", "/logout", "/static/asistente.js", "/static/style.css",
-                 "/static/intro.js"}
+    OPEN = {"/login", "/login/invitado", "/static/style.css", "/static/intro.js"}
+    # Lo que cambia la base, el grupo o los usuarios: solo administrador.
+    ADMIN_POST = ("/api/group/", "/api/base/", "/api/users", "/api/bot", "/api/canned", "/api/favorite/",
+                  "/api/forget/", "/api/antenna/")
+    ADMIN_GET = ("/api/users", "/api/bot")
+    # La IA: con usuario (no los invitados).
+    AI = ("/api/ask", "/asistente")
+
+    def allowed(role: str, method: str, path: str) -> bool:
+        if role == "admin":
+            return True
+        if path.startswith(ADMIN_GET) or (method != "GET" and path.startswith(ADMIN_POST)):
+            return False
+        if role == "guest" and path.startswith(AI):
+            return False
+        return True
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         host = request.client.host if request.client else None
         path = request.url.path
         who = auth.who(host, request.cookies.get(COOKIE))
-        if path in OPEN or (who and (who[1] == "admin" or path in BOT_PATHS)):
-            request.state.who = who
+        request.state.who = who
+        if path in OPEN or (who and allowed(who[1], request.method, path)):
             return await call_next(request)
-        if who:  # usuario del bot pidiendo algo de administrador
-            return JSONResponse({"detail": "Solo para quien maneja la base"}, 403) if path.startswith("/api/") \
-                else RedirectResponse("/asistente", 303)
+        if who:
+            return JSONResponse({"detail": "Para esto hace falta entrar con un usuario que administre la base"}, 403) \
+                if path.startswith("/api/") else RedirectResponse("/", 303)
         if path.startswith("/api/"):
             return JSONResponse({"detail": "Falta entrar"}, 401)
         return RedirectResponse("/login", 303)
@@ -58,7 +70,14 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     @app.get("/login")
     def login_page(error: str = ""):
         msg = '<p class="err">Usuario o contraseña incorrectos.</p>' if error else ""
-        return HTMLResponse(LOGIN_PAGE.replace("{error}", msg))
+        me = radio.state().get("me") or {}
+        return HTMLResponse(LOGIN_PAGE.replace("{error}", msg).replace("{base}", me.get("short") or "base"))
+
+    @app.post("/login/invitado")
+    def login_guest():
+        r = RedirectResponse("/", 303)
+        r.set_cookie(COOKIE, auth.token("invitado", "guest"), max_age=30 * 86400, httponly=True, samesite="strict")
+        return r
 
     @app.post("/login")
     async def login(request: Request):
@@ -68,7 +87,7 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
         if not role:
             await asyncio.sleep(1)  # frena a quien prueba claves de a montones
             return RedirectResponse("/login?error=1", 303)
-        r = RedirectResponse("/" if role == "admin" else "/asistente", 303)
+        r = RedirectResponse("/", 303)
         r.set_cookie(COOKIE, auth.token(user, role), max_age=90 * 86400, httponly=True, samesite="strict")
         return r
 
@@ -81,7 +100,8 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     @app.get("/api/me")
     def me(request: Request):
         u, role = request.state.who
-        return {"user": u, "role": role}
+        host = request.client.host if request.client else None
+        return {"user": u, "role": role, "local": auth.who(host, None) is not None}
 
     @app.get("/asistente")
     def asistente():
@@ -270,8 +290,11 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
         return {"ok": True}
 
     @app.get("/api/group")
-    def group_get():
-        return act(radio.group)
+    def group_get(request: Request):
+        g = act(radio.group)
+        if request.state.who[1] != "admin":
+            g.pop("url", None)  # el link y el QR llevan la clave del grupo
+        return g
 
     @app.post("/api/group/join")
     def group_join(body: dict):
@@ -291,6 +314,20 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     @app.post("/api/base/owner")
     def base_owner(body: dict):
         act(radio.set_owner, str(body.get("long", "")), str(body.get("short", "")))
+        return {"ok": True}
+
+    @app.get("/api/base/config")
+    def base_config():
+        return act(radio.base_config)
+
+    @app.post("/api/base/config")
+    def base_config_set(body: dict):
+        act(radio.set_base_config, body)
+        return act(radio.base_config)
+
+    @app.post("/api/base/reboot")
+    def base_reboot():
+        act(radio.reboot)
         return {"ok": True}
 
     @app.post("/api/base/role")
@@ -329,7 +366,7 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
         who = auth.who(sock.client.host if sock.client else None, sock.cookies.get(COOKIE))
-        if not who or who[1] != "admin":
+        if not who:
             await sock.close(code=4401)
             return
         await sock.accept()

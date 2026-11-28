@@ -59,6 +59,7 @@ No queda abierta a internet: para usarla desde afuera de casa hace falta algo m�
 | Opción | Qué hace |
 |---|---|
 | `--port COM3` | El puerto del nodo. Si no lo ponés, lo busca solo. |
+| `--ble MC1B_dac0` | Conectarse al nodo **por Bluetooth** en vez de USB (su nombre o dirección). El nodo tiene que estar emparejado con la PC (Configuración → Bluetooth, PIN 123456 o el de su pantalla). Mientras la PC lo tiene, el celular no se le puede conectar por Bluetooth. |
 | `--http 8323` | El puerto de la página. |
 | `--db data/base.db` | Dónde guarda el historial. |
 | `--lan` | La abre también para el celular u otros aparatos de la WiFi de casa, con clave. |
@@ -94,7 +95,8 @@ nodo por Bluetooth (falta confirmarlo con más nodos).
   el grupo. Tocándolo se puede borrar.
 - **Mensajes rápidos:** los del nodo, arriba del cuadro de texto; se editan desde ahí.
 - **Grupo:** el QR y el link para sumar gente, los canales y la radio; unirse con un link, crear un grupo
-  nuevo o cambiarle el nombre (igual que la pestaña Grupo de la app). Y la base: su nombre y su rol. Clic en uno
+  nuevo o cambiarle el nombre (igual que la pestaña Grupo de la app). Y la base: su nombre, su rol, los
+  saltos, la potencia, cada cuánto manda su posición y su ficha, y **reiniciarla**. Clic en uno
   para escribirle o ver su recorrido de las últimas 24 horas. Los mapas son de OpenStreetMap.
 - **Preguntale al bot:** abajo a la izquierda, un chat chico para dudas (LoRa, antenas, la app). No sale
   por la radio: lo contesta el modelo de la PC. La charla queda solo en ese navegador.
@@ -102,16 +104,20 @@ nodo por Bluetooth (falta confirmarlo con más nodos).
   contesta **siempre**, **si lo nombran** o **nunca**. "Si lo nombran" es cuando el mensaje dice `bot`,
   `ia:` o el nombre de la base, o cuando le responden a un mensaje del bot.
 
-## Usuarios
+## Entrar
 
-Desde la misma PC se entra sin clave. Desde otro aparato hace falta usuario y contraseña:
+Desde la misma PC se entra directo, como administrador. Desde otro aparato, después de la intro aparece
+**Entrar**:
 
-- **base** con la clave de `data/clave.txt`: administra todo.
-- Los que se agreguen en la pestaña **Bot → Quién puede usar el bot**: como **administradores** o como
-  **solo el bot**. Los de "solo el bot" ven únicamente el asistente (`/asistente`): no ven el mapa, los
-  mensajes ni los nodos, que es donde están las posiciones y el chat privado del grupo.
+- **Sin usuario** ("Entrar sin usuario"): el cliente común. Mensajes, mapa, nodos y grupo; sin el bot de
+  IA y sin cambiar nada de la configuración (ni el QR del grupo, que lleva su clave).
+- **Cliente + bot**: lo mismo, más el bot de IA.
+- **Administra la base**: como estar en la PC de la base. El usuario **base** entra con la clave de
+  `data/clave.txt`; los demás se agregan en **Bot → Usuarios**.
 
-Las contraseñas se guardan cifradas (PBKDF2) en `data/usuarios.json`.
+Las contraseñas se guardan cifradas (PBKDF2) en `data/usuarios.json`. Ojo: "sin usuario" deja leer el
+chat del grupo y ver las posiciones a cualquiera que llegue a la página, así que conviene que la página
+no quede abierta a internet (alcanza con la WiFi de casa o una red privada como Tailscale).
 
 ## El bot
 

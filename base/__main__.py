@@ -18,6 +18,7 @@ from .store import Store
 def main():
     ap = argparse.ArgumentParser(prog="calandria-base", description="Cliente web para el nodo base")
     ap.add_argument("--port", help="puerto serie del nodo (COM3); si falta, lo busca solo")
+    ap.add_argument("--ble", help="conectarse al nodo por Bluetooth: su nombre (ej. MC1B_dac0) o dirección")
     ap.add_argument("--http", type=int, default=8323, help="puerto de la página (8323)")
     ap.add_argument("--host", default="127.0.0.1",
                     help="dónde escucha: 127.0.0.1 = solo esta PC (por defecto)")
@@ -29,7 +30,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     logging.getLogger("meshtastic").setLevel(logging.WARNING)
     store = Store(Path(a.db))
-    radio = Radio(store, a.port)
+    radio = Radio(store, a.port, a.ble)
     bot = Bot(store, radio, Path(a.db).parent / "bot.json")
     host, password = a.host, None
     if a.lan or host not in ("127.0.0.1", "localhost"):

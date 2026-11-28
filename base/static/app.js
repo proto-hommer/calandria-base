@@ -516,7 +516,7 @@ function renderWaypoints() {
       .bindPopup(() => { const d = el("div", "pop"); d.append(el("div", "t", w.name || "Waypoint"));
         if (w.description) d.append(el("div", "s", w.description));
         d.append(el("div", "label", `de ${nodeShort(w.node)} · ${ago(w.ts)}`));
-        const del = el("button", "tbtn dim", "Borrar"); del.onclick = () => deleteWaypoint(w); d.append(del); return d; })
+        if (isAdmin()) { const del = el("button", "tbtn dim", "Borrar"); del.onclick = () => deleteWaypoint(w); d.append(del); } return d; })
       .addTo(MAP.map);
     MAP.wps.set(w.id, mk);
   }
@@ -654,14 +654,15 @@ function renderCard() {
     if (MAP.rangeNode === n.num && MAP.coverageMsg) box.append(el("div", "muted note", MAP.coverageMsg));
     const r0 = el("div", "card-row");
     if (n.lat != null) r0.append(textBtn(MAP.rangeNode === n.num ? "Ocultar alcance" : "Ver alcance", () => (MAP.rangeNode === n.num ? (stopRange(), renderCard()) : startRange(n))));
-    r0.append(textBtn("Antena", () => antennaDialog(n)));
+    if (isAdmin()) r0.append(textBtn("Antena", () => antennaDialog(n)));
     if (!isMe(n) && n.lat != null && basePos()) r0.append(textBtn("Perfil", () => profileDialog(n)));
     box.append(r0);
     const r = el("div", "card-row");
     r.append(textBtn("Recorrido 24 h", () => showTrack(n.num)));
     if (!isMe(n)) {
-      const fav = textBtn(n.favorite ? "★ Favorito" : "☆ Favorito", () => setFavorite(n, !n.favorite), n.favorite ? "me" : "");
-      r.append(fav, textBtn("Pedir datos", () => askInfo(n)), textBtn("Olvidar", () => { MAP.forgetAsk = true; renderCard(); }, "dim"));
+      if (isAdmin()) r.append(textBtn(n.favorite ? "★ Favorito" : "☆ Favorito", () => setFavorite(n, !n.favorite), n.favorite ? "me" : ""));
+      r.append(textBtn("Pedir datos", () => askInfo(n)));
+      if (isAdmin()) r.append(textBtn("Olvidar", () => { MAP.forgetAsk = true; renderCard(); }, "dim"));
     }
     box.append(r);
     if (MAP.forgetAsk) {
@@ -900,7 +901,7 @@ function renderCanned() {
   if (!S.cur) return;
   for (const q of CANNED.list || []) { const c = el("button", "qchip", q); c.type = "button";
     c.onclick = () => { $("input").value = q; updateBytes(); $("input").focus(); }; row.append(c); }
-  const ed = el("button", "qchip edit label", CANNED.list?.length ? "Editar" : "+ Mensajes rápidos"); ed.type = "button"; ed.onclick = cannedDialog; row.append(ed);
+  if (isAdmin()) { const ed = el("button", "qchip edit label", CANNED.list?.length ? "Editar" : "+ Mensajes rápidos"); ed.type = "button"; ed.onclick = cannedDialog; row.append(ed); }
 }
 function cannedDialog() {
   const ta = el("textarea"); ta.rows = 8; ta.value = (CANNED.list || []).join("\n");
@@ -928,7 +929,8 @@ async function renderGroup() {
   box.replaceChildren();
   const c1 = el("div", "card");
   c1.append(el("div", "label", "Grupo"), el("h2", "", g.private ? `Grupo: ${g.name}` : "Esta base no tiene grupo privado"));
-  if (g.private) {
+  if (g.private && !g.url) c1.append(el("p", "muted", "El QR para sumarse lo ve quien administra la base."));
+  if (g.private && g.url) {
     c1.append(el("p", "muted", "Mostrale este QR a los demás para que se unan (sirve con CalandriApp o la oficial)."));
     const qr = el("div", "qr"); c1.append(qr);
     try { new QRCode(qr, { text: g.url, width: 240, height: 240, colorDark: "#0e1217", colorLight: "#f1f3f5", correctLevel: QRCode.CorrectLevel.M }); } catch { qr.textContent = "No se pudo dibujar el QR."; }
@@ -940,7 +942,7 @@ async function renderGroup() {
   const acts = el("div", "card-acts");
   const join = el("button", "btn", "Unirme pegando el link"); join.onclick = joinDialog;
   const create = el("button", "btn", "Crear grupo nuevo"); create.onclick = createDialog;
-  acts.append(join, create); c1.append(acts);
+  acts.append(join, create); if (isAdmin()) c1.append(acts);
   const ch = el("div", "chs");
   for (const c of g.channels) ch.append(el("div", "label", `${c.index === 0 ? "Principal" : "Secundario"}: ${c.name} · ${c.kind} · ${c.position}`));
   c1.append(ch);
@@ -963,7 +965,39 @@ async function renderGroup() {
     } catch (e) { errLine(c2, e.message); }
   };
   c2.append(grid, roleHelp, save);
+  if (!isAdmin()) { c2.replaceChildren(el("div", "label", "La base"), el("h2", "", g.me?.long || "Base"),
+    el("p", "muted", `${(g.role || "").replace(/_/g, " ")} · ${ROLE_TEXT[g.role] || ""}`)); }
   box.append(c2);
+  if (isAdmin()) box.append(await baseConfigCard());
+}
+
+// Configuración de la base: lo básico de la radio y la posición, y reiniciarla.
+async function baseConfigCard() {
+  const c = el("div", "card");
+  c.append(el("div", "label", "Configuración de la base"));
+  let cfg;
+  try { cfg = await api("/api/base/config"); } catch (e) { c.append(el("p", "err", "✗ " + e.message)); return c; }
+  c.append(el("p", "muted small", `Conectada por ${cfg.connection}.`));
+  const hop = inp("number", cfg.hopLimit, { min: 1, max: 7 }), pw = inp("number", cfg.txPower, { min: 0, max: 30 });
+  const tx = el("select"); tx.append(new Option("Sí", "1"), new Option("No (solo escucha)", "0")); tx.value = cfg.txEnabled ? "1" : "0";
+  const pos = inp("number", cfg.positionSecs, { min: 0, max: 86400, step: 60 }), ni = inp("number", Math.round(cfg.nodeInfoSecs / 3600), { min: 1, max: 72 });
+  const grid = el("div", "grid");
+  grid.append(field("Saltos (1 a 7)", hop), field("Potencia (dBm, 0 = máxima)", pw), field("Transmite", tx),
+    field("Manda su posición cada (s)", pos), field("Manda su ficha cada (h)", ni));
+  const save = el("button", "btn primary", "Aplicar");
+  save.onclick = async () => {
+    try {
+      await api("/api/base/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        hopLimit: +hop.value, txPower: +pw.value, txEnabled: tx.value === "1", positionSecs: +pos.value, nodeInfoSecs: +ni.value * 3600 }) });
+      save.textContent = "Aplicado ✓";
+    } catch (e) { errLine(c, e.message); }
+  };
+  const reboot = el("button", "btn warn", "Reiniciar la base");
+  reboot.onclick = () => modal("¿Reiniciar la base?", el("p", "muted", "Se apaga y vuelve a prender en unos segundos; la página se reconecta sola. Mientras tanto no recibe nada."),
+    [["Cancelar", "", null], ["Reiniciar", "warn", async () => { try { await api("/api/base/reboot", { method: "POST" }); } catch (e) { alert(e.message); } }]]);
+  const acts = el("div", "card-acts"); acts.append(save, reboot);
+  c.append(grid, acts);
+  return c;
 }
 function applyGroupDialog(title, text, call) {
   modal(title, [el("p", "", text), el("p", "muted", "Se reemplazan los canales de la base y su radio. La base puede reiniciarse; la página se reconecta sola.")], [
@@ -1000,13 +1034,13 @@ async function renderUsers() {
   box.replaceChildren();
   for (const u of list) {
     const r = el("div", "urow");
-    r.append(el("span", "u", u.user), el("span", "label", u.role === "admin" ? "administra la base" : "solo el bot"));
+    r.append(el("span", "u", u.user), el("span", "label", u.role === "admin" ? "administra la base" : "cliente + bot"));
     if (!u.fixed) r.append(textBtn("Borrar", async () => { try { await api(`/api/users/${encodeURIComponent(u.user)}`, { method: "DELETE" }); renderUsers(); } catch (e) { alert(e.message); } }, "dim"));
     else r.append(el("span", "label", "clave en data/clave.txt"));
     box.append(r);
   }
   const user = inp("text", "", { placeholder: "usuario", autocapitalize: "none" }), pw = inp("password", "", { placeholder: "contraseña (8 o más)" });
-  const role = el("select"); role.append(new Option("Solo el bot", "bot"), new Option("Administra la base", "admin"));
+  const role = el("select"); role.append(new Option("Cliente + bot de IA", "user"), new Option("Administra la base", "admin"));
   const add = el("button", "btn primary", "Agregar");
   add.onclick = async () => { try { await api("/api/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: user.value, password: pw.value, role: role.value }) }); renderUsers(); } catch (e) { errLine(box, e.message); } };
   const f = el("div", "uadd"); f.append(user, pw, role, add); box.append(f);
@@ -1077,11 +1111,17 @@ function connectWs() {
   ws.onclose = () => { applyState({ connected: false }); setTimeout(connectWs, 3000); };
 }
 
+const ME = { role: "admin", user: "", local: true };
+const isAdmin = () => ME.role === "admin";
 async function init() {
-  const [st, nodes, convs, bot] = await Promise.all([api("/api/state"), api("/api/nodes"), api("/api/conversations"), api("/api/bot")]);
+  try { Object.assign(ME, await api("/api/me")); } catch {}
+  document.body.dataset.role = ME.role;
+  if (!ME.local) { $("whoName").textContent = ME.user; $("whoBox").classList.remove("hidden"); }
+  const [st, nodes, convs, bot] = await Promise.all([api("/api/state"), api("/api/nodes"), api("/api/conversations"),
+    isAdmin() ? api("/api/bot") : Promise.resolve(null)]);
   nodes.forEach((n) => S.nodes.set(n.num, n));
   convs.forEach((m) => S.convs.set(m.conv, m));
-  applyState(st); renderNodes(); renderBot(bot);
+  applyState(st); renderNodes(); if (bot) renderBot(bot);
   api("/api/trace").then((t) => Object.assign(TRACE, t)).catch(() => {});
   connectWs();
   setInterval(() => { renderNodes(); renderTop(); renderMap(); }, 60000);
@@ -1126,6 +1166,6 @@ $("askForm").onsubmit = async (e) => {
   ASK.history = ASK.history.slice(-20); lsSet("askHistory", ASK.history);
   ASK.busy = false; renderAsk();
 };
-if (lsGet("askOpen", false)) toggleAsk(true);
+if (lsGet("askOpen", false) && document.body.dataset.role !== "guest") toggleAsk(true);
 
 init();

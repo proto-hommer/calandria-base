@@ -25,13 +25,14 @@
     <button class="view active" data-view="chat">Mensajes</button>
     <button class="view" data-view="map">Mapa</button>
     <button class="view" data-view="group">Grupo</button>
-    <button class="view" data-view="bot">Bot <span class="botdot" id="botDot"></span></button>
+    <button class="view admin-only" data-view="bot">Bot <span class="botdot" id="botDot"></span></button>
   </nav>
   <div class="stats">
     <div class="stat"><div class="label">Grupo</div><div class="v" id="stGroup">—</div></div>
     <div class="stat"><div class="label">Miemb.</div><div class="v" id="stMembers">0</div></div>
     <div class="stat"><div class="label">Rep</div><div class="v" id="stRelays">0</div></div>
   </div>
+  <div class="who hidden" id="whoBox"><span class="label" id="whoName"></span> <a class="label" href="/logout">Salir</a></div>
   <button class="theme label" id="themeBtn" title="Apariencia">Noche</button>
 </header>
 
@@ -46,7 +47,7 @@
       <input class="search" id="nodeSearch" type="search" placeholder="Buscar nodo">
       <div id="nodeList"></div>
     </section>
-    <section class="ask" id="ask">
+    <section class="ask ai-only" id="ask">
       <button class="ask-head" id="askToggle" aria-expanded="false">
         <span class="label">Preguntale al bot</span><span class="label" id="askArrow">▴</span></button>
       <div class="ask-body hidden" id="askBody">
@@ -120,9 +121,11 @@
       <p class="botstatus" id="botStatus"></p>
     </div>
     <div class="card">
-      <h2>Quién puede usar el bot desde la web</h2>
-      <p class="muted">Los usuarios "solo el bot" entran con su usuario y contraseña y ven únicamente el asistente:
-        no ven el mapa, los mensajes ni los nodos. Desde esta PC no hace falta entrar.</p>
+      <h2>Usuarios</h2>
+      <p class="muted">Desde otro aparato, después de la intro se entra con usuario y contraseña, o "sin usuario".
+        <b>Sin usuario</b>: mensajes, mapa, nodos y grupo, sin el bot de IA y sin cambiar nada de la configuración.
+        <b>Cliente + bot</b>: lo mismo más el bot de IA. <b>Administra la base</b>: como estar en esta PC.
+        Desde esta PC no hace falta entrar.</p>
       <div id="users"></div>
     </div>
   </section>

@@ -1,10 +1,10 @@
 """Quién entra a la página.
 
 - Desde esta misma PC: entra sin clave, como administrador.
-- Desde otro aparato (--lan, o publicada afuera): usuario y contraseña.
-  - Administrador: el usuario "base" con la clave de data/clave.txt, y los que se agreguen como administradores.
-  - Usuarios del bot: solo ven la página del asistente (/asistente) y pueden preguntarle al bot. No ven el mapa,
-    los mensajes ni los nodos (ahí están las posiciones y el chat privado del grupo).
+- Desde otro aparato: después de la intro, usuario y contraseña, o "Entrar sin usuario".
+  - admin: como estar en la PC de la base. El usuario "base" (clave en data/clave.txt) y los que se agreguen así.
+  - user: el cliente completo y el bot de IA, sin tocar la configuración de la base ni del grupo.
+  - guest (sin usuario): el cliente común (mensajes, mapa, nodos, grupo), sin IA y sin configurar nada.
 Las contraseñas se guardan con PBKDF2 (nunca en claro) en data/usuarios.json.
 """
 import hashlib
@@ -17,7 +17,8 @@ from pathlib import Path
 COOKIE = "calandria_base"
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # sin letras que se confunden (l/1, o/0)
-ROLES = ("admin", "bot")
+ROLES = ("admin", "user")
+SESSION_ROLES = ROLES + ("guest",)
 ITER = 200_000
 
 
@@ -68,6 +69,8 @@ class Auth:
         return u["hash"][:8] if u else ""
 
     def token(self, user: str, role: str) -> str:
+        if role == "guest":
+            return f"invitado|guest|{self._sign('invitado', 'guest', 'guest')}"
         return f"{user}|{role}|{self._sign(user, role, self._ver(user))}"
 
     def who(self, host: str | None, cookie: str | None) -> tuple[str, str] | None:
@@ -77,6 +80,8 @@ class Auth:
         if not cookie or cookie.count("|") != 2:
             return None
         user, role, sig = cookie.split("|")
+        if role == "guest" and user == "invitado":
+            return ("invitado", "guest") if hmac.compare_digest(sig, self._sign(user, role, "guest")) else None
         if role not in ROLES or not self._ver(user):
             return None
         if user != "base" and self.users.get(user, {}).get("role") != role:
@@ -94,19 +99,19 @@ class Auth:
             return None
         u = self.users.get(user)
         if u and hmac.compare_digest(_hash(password, bytes.fromhex(u["salt"])), u["hash"]):
-            return u["role"]
+            return "user" if u["role"] == "bot" else u["role"]  # "bot" era el nombre viejo de "user"
         return None
 
     # --- usuarios ---
     def list(self) -> list[dict]:
         return [{"user": "base", "role": "admin", "fixed": True}] + [
-            {"user": k, "role": v["role"]} for k, v in sorted(self.users.items())]
+            {"user": k, "role": "user" if v["role"] == "bot" else v["role"]} for k, v in sorted(self.users.items())]
 
     def set_user(self, user: str, password: str, role: str):
         user = user.strip().lower()
         if not user or not all(c.isalnum() or c in "._-" for c in user) or len(user) > 32:
             raise ValueError("Usuario: letras, números, punto, guion; hasta 32")
-        if user in ("base", "esta pc"):
+        if user in ("base", "esta pc", "invitado"):
             raise ValueError("Ese nombre está reservado")
         if role not in ROLES:
             raise ValueError("Rol inválido")
@@ -131,13 +136,19 @@ class Auth:
 
 LOGIN_PAGE = """<!doctype html><html lang="es" data-theme="night"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Calandria Base</title>
+<script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "night"; } catch {}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow&display=swap">
 <link rel="stylesheet" href="/static/style.css"></head><body>
 <form class="login" method="post" action="/login">
-  <div class="label">Calandria Base</div>
+  <div class="label">Calandria Base · {base}</div>
   <h1>Entrar</h1>
   <input name="usuario" type="text" autocomplete="username" placeholder="Usuario" autocapitalize="none" autofocus>
   <input name="clave" type="password" autocomplete="current-password" placeholder="Contraseña">
   {error}
   <button class="btn primary" type="submit">Entrar</button>
-  <p class="muted">¿No tenés usuario? Pedíselo a quien maneja la base.</p>
-</form></body></html>"""
+  <button class="btn" type="submit" formaction="/login/invitado">Entrar sin usuario</button>
+  <p class="muted">Sin usuario ves los mensajes, el mapa, los nodos y el grupo, sin el bot de IA y sin cambiar la
+    configuración. Con usuario es como estar en la PC de la base.</p>
+</form>
+<script src="/static/intro.js"></script></body></html>"""

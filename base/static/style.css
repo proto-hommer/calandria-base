@@ -315,3 +315,10 @@ svg { display: block; flex: none; }
 .assist-hint h2 { margin: 8px 0 4px; font: 700 20px/26px var(--sans); }
 .assist .ask-msg { font-size: 16px; line-height: 23px; max-width: 85%; padding: 10px 14px; }
 a.theme { text-decoration: none; color: var(--text); }
+
+/* --- lo que cada uno puede ver (body[data-role]: admin, user, guest) --- */
+body:not([data-role="admin"]) .admin-only { display: none !important; }
+body[data-role="guest"] .ai-only { display: none !important; }
+.who { display: flex; gap: 8px; align-items: center; }
+.who a { color: var(--text); text-decoration: none; border: 1px solid var(--control); border-radius: 8px; padding: 4px 8px; }
+.login .btn + .btn { margin-top: -4px; }

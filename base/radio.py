@@ -61,9 +61,10 @@ def node_view(n: dict) -> dict:
 
 
 class Radio:
-    def __init__(self, store: Store, port: str | None):
+    def __init__(self, store: Store, port: str | None, ble: str | None = None):
         self.store = store
         self.port = port
+        self.ble = ble  # nombre o dirección Bluetooth del nodo (en vez de USB)
         self.iface: SerialInterface | None = None
         self.me: int | None = None
         self.connected = False
@@ -84,15 +85,19 @@ class Radio:
 
     def _loop(self):
         while True:
-            port = self.port or next(iter(findPorts(True)), None)
-            if port is None:
+            port = None if self.ble else (self.port or next(iter(findPorts(True)), None))
+            if port is None and not self.ble:
                 log.warning("No encuentro el nodo por USB; reintento en 10 s")
                 time.sleep(10)
                 continue
             try:
-                log.info("Conectando a %s…", port)
+                log.info("Conectando a %s…", f"Bluetooth {self.ble}" if self.ble else port)
                 self._lost.clear()
-                self.iface = SerialInterface(port)
+                if self.ble:
+                    from meshtastic.ble_interface import BLEInterface
+                    self.iface = BLEInterface(self.ble)
+                else:
+                    self.iface = SerialInterface(port)
                 info = self.iface.getMyNodeInfo() or {}
                 self.me = info.get("num")
                 self.connected = True
@@ -459,6 +464,53 @@ class Radio:
         if not long_name or not short_name or len(short_name.encode()) > 4 or len(long_name.encode()) > 39:
             raise ValueError("Nombre largo hasta 39 letras y corto hasta 4")
         self._run(lambda: node.setOwner(long_name=long_name, short_name=short_name))
+
+    # --- configuración de la base (lo básico: radio, posición, pantalla) ---
+    def base_config(self) -> dict:
+        node = self._need()
+        c = node.localConfig
+        return {"hopLimit": c.lora.hop_limit, "txPower": c.lora.tx_power, "txEnabled": c.lora.tx_enabled,
+                "positionSecs": c.position.position_broadcast_secs, "fixedPosition": c.position.fixed_position,
+                "gpsMode": config_pb2.Config.PositionConfig.GpsMode.Name(c.position.gps_mode),
+                "nodeInfoSecs": c.device.node_info_broadcast_secs, "role": self.role(),
+                "connection": f"Bluetooth {self.ble}" if self.ble else "USB"}
+
+    def set_base_config(self, body: dict):
+        node = self._need()
+        c = node.localConfig
+        lora_changed = pos_changed = dev_changed = False
+        if "hopLimit" in body:
+            v = int(body["hopLimit"])
+            if not 1 <= v <= 7:
+                raise ValueError("Saltos: de 1 a 7")
+            c.lora.hop_limit, lora_changed = v, True
+        if "txPower" in body:
+            v = int(body["txPower"])
+            if not 0 <= v <= 30:
+                raise ValueError("Potencia: de 0 a 30 dBm (0 = la máxima de la región)")
+            c.lora.tx_power, lora_changed = v, True
+        if "txEnabled" in body:
+            c.lora.tx_enabled, lora_changed = bool(body["txEnabled"]), True
+        if "positionSecs" in body:
+            v = int(body["positionSecs"])
+            if not 0 <= v <= 86400:
+                raise ValueError("Posición: cada 0 a 86400 s")
+            c.position.position_broadcast_secs, pos_changed = v, True
+        if "nodeInfoSecs" in body:
+            v = int(body["nodeInfoSecs"])
+            if not (v == 0 or 3600 <= v <= 86400 * 3):
+                raise ValueError("Ficha del nodo: cada 1 h a 72 h")
+            c.device.node_info_broadcast_secs, dev_changed = v, True
+        if lora_changed:
+            self._run(lambda: node.writeConfig("lora"))
+        if pos_changed:
+            self._run(lambda: node.writeConfig("position"))
+        if dev_changed:
+            self._run(lambda: node.writeConfig("device"))
+
+    def reboot(self):
+        node = self._need()
+        self._run(lambda: node.reboot(5))
 
     def set_role(self, role: str):
         node = self._need()
