@@ -363,7 +363,7 @@ $("showStale").onchange = renderMap;
 $("fitBtn").onclick = fitMap;
 
 // --- bot ---
-const MODES = [["siempre", "Siempre"], ["nombrado", "Si lo nombran"], ["nunca", "Nunca"]];
+const MODES = [["siempre", "Siempre"], ["nombrado", "Si lo nombran"], ["pruebas", "Solo pruebas de señal"], ["nunca", "Nunca"]];
 document.querySelectorAll("#botView select").forEach((s) => {
   for (const [v, t] of MODES) s.append(new Option(t, v));
   s.onchange = () => setBot({ [s.dataset.k]: s.value });

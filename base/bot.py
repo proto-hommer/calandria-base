@@ -3,6 +3,7 @@ import json
 import logging
 import queue
 import re
+import unicodedata
 import threading
 import time
 import urllib.request
@@ -18,14 +19,16 @@ DEFAULTS = {
     "enabled": False,
     "model": "qwen3:8b",
     "ollama": "http://127.0.0.1:11434",
-    # Cuándo contesta en cada lugar: "siempre" | "nombrado" (solo si lo nombran o le responden) | "nunca"
+    # Cuándo contesta en cada lugar:
+    #   "siempre" | "nombrado" (si lo nombran o le responden) | "pruebas" (solo pruebas de señal) | "nunca"
+    # En cualquier modo menos "nunca", un mensaje de prueba ("probando", "test"…) recibe el informe de señal.
     "dm": "siempre",
     "group": "siempre",
-    "public": "nombrado",
+    "public": "pruebas",
     "triggers": ["bot", "ia:"],       # además del nombre corto y largo de la base
     "per_sender_s": 20,               # un mensaje por persona cada tantos segundos
     "per_minute": 6,                  # tope total de respuestas por minuto
-    "public_per_minute": 1,           # tope en el canal público
+    "public_per_minute": 2,           # tope en el canal público
     "history": 6,                     # mensajes previos de la conversación que ve el modelo
 }
 
@@ -36,6 +39,41 @@ SYSTEM = (
     "Si no sabés algo, decilo. No inventes datos de nodos, posiciones ni personas. "
     "Estás en: {where}. Te escribe: {who}."
 )
+
+
+MODES = ("siempre", "nombrado", "pruebas", "nunca")
+
+# Pruebas de señal: alguien que estrena nodo, cambia la antena o se suma y quiere saber si lo oyen.
+TEST_RE = re.compile(
+    r"\b(prob(ando|amos)|prueba|pruebo|test(ing|eo|eando)?|check|radio ?check|"
+    r"(me|alguien me) (oye|oyen|escucha|escuchan|copia|copian|recibe|reciben)|copian|"
+    r"hay alguien|alguien ahi)\b"
+)
+
+
+def plain(text: str) -> str:
+    """Minúsculas y sin acentos, para buscar palabras."""
+    t = unicodedata.normalize("NFKD", text.lower())
+    return "".join(c for c in t if not unicodedata.combining(c))
+
+
+def is_test(text: str) -> bool:
+    return bool(TEST_RE.search(plain(text)))
+
+
+def signal_report(m: dict, me_short: str) -> str:
+    """Cómo oyó la base el mensaje. Sin IA: datos medidos, y sin decir dónde está la base."""
+    hops = m.get("hops")
+    snr, rssi = m.get("snr"), m.get("rssi")
+    if hops == 0 and snr is not None:
+        q = "buena" if snr >= 0 else "aceptable" if snr >= -10 else "al límite"
+        s = f"{me_short} te oye directo: SNR {snr:.1f} dB"
+        if rssi:
+            s += f", RSSI {rssi} dBm"
+        return s + f" (señal {q})."
+    if hops:
+        return f"{me_short} te oye, pero no directo: llegaste a {hops} salto{'s' if hops != 1 else ''}."
+    return f"{me_short} te oye."
 
 
 def cut_bytes(text: str, limit: int = MAX_TEXT_BYTES) -> str:
@@ -78,7 +116,7 @@ class Bot:
         for k, v in changes.items():
             if k not in DEFAULTS:
                 continue
-            if k in ("dm", "group", "public") and v not in ("siempre", "nombrado", "nunca"):
+            if k in ("dm", "group", "public") and v not in MODES:
                 raise ValueError(f"{k}: modo inválido")
             if isinstance(DEFAULTS[k], bool):
                 v = bool(v)
@@ -125,7 +163,8 @@ class Bot:
             return  # recién conectados: el nodo nos pasa mensajes viejos que tenía guardados
         place = self._place(m)
         mode = self.cfg.get(place) if place else "nunca"
-        if mode == "nunca" or (mode == "nombrado" and not self._named(m)):
+        test = is_test(m["text"])
+        if mode == "nunca" or (mode == "pruebas" and not test) or (mode == "nombrado" and not test and not self._named(m)):
             return
         if self._looks_like_bot(m["from_num"]):
             log.info("No le contesto a otro bot (%s)", m["from_num"])
@@ -135,7 +174,7 @@ class Bot:
             log.info("Muy seguido de %s: no contesto", m["from_num"])
             return
         try:
-            self.q.put_nowait((m, place))
+            self.q.put_nowait((m, place, test))
             self.last_by_sender[m["from_num"]] = now
         except queue.Full:
             log.warning("Cola del bot llena: descarto")
@@ -153,12 +192,13 @@ class Bot:
 
     def _worker(self):
         while True:
-            m, place = self.q.get()
+            m, place, test = self.q.get()
             if not self._room(place):
                 log.info("Tope de respuestas por minuto: no contesto")
                 continue
             try:
-                answer = cut_bytes(self._ask(m, place))
+                me = self.radio.state().get("me") or {}
+                answer = cut_bytes(signal_report(m, me.get("short") or "La base") if test else self._ask(m, place))
                 if not answer:
                     continue
                 self.radio.send(m["conv"], answer, reply_id=m["pkt_id"], origin="bot")

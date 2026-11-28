@@ -66,8 +66,11 @@
         <label>Una respuesta por persona cada (s)<input data-n="per_sender_s" type="number" min="0"></label>
         <label>Máximo de respuestas por minuto<input data-n="per_minute" type="number" min="1"></label>
       </div>
-      <p class="muted">"Si lo nombran": cuando el mensaje dice <b>bot</b>, <b>ia:</b>, el nombre de la base, o cuando le
-        responden a un mensaje del bot. Nunca le contesta a nodos con "bot" en el nombre, para no armar un bucle.</p>
+      <p class="muted"><b>Pruebas de señal</b>: si alguien escribe "probando", "prueba", "test", "me oyen?"… el bot le
+        contesta cómo lo oyó la base (directo con SNR y RSSI, o a cuántos saltos), sin IA. Pasa en cualquier modo menos
+        "Nunca"; con "Solo pruebas de señal" no contesta nada más.<br>"Si lo nombran": cuando el mensaje dice <b>bot</b>,
+        <b>ia:</b>, el nombre de la base, o cuando le responden a un mensaje del bot. Nunca le contesta a nodos con
+        "bot" en el nombre, para no armar un bucle.</p>
       <p class="botstatus" id="botStatus"></p>
     </div>
   </section>
