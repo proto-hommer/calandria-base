@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calandria Base</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Calandria <b>Base</b></div>
+  <div class="me" id="me">—</div>
+  <div class="conn" id="conn"><span class="dot"></span><span id="connText">conectando…</span></div>
+</header>
+
+<main class="layout" id="layout">
+  <aside class="side">
+    <nav class="tabs">
+      <button class="tab active" data-tab="chats">Chats</button>
+      <button class="tab" data-tab="nodes">Nodos <span class="count" id="nodeCount"></span></button>
+    </nav>
+    <section class="pane" id="pane-chats"><ul class="list" id="convList"></ul></section>
+    <section class="pane hidden" id="pane-nodes">
+      <input class="search" id="nodeSearch" type="search" placeholder="Buscar nodo…">
+      <ul class="list" id="nodeList"></ul>
+    </section>
+  </aside>
+
+  <section class="chat" id="chat">
+    <div class="chat-head">
+      <button class="back" id="back" aria-label="Volver">‹</button>
+      <div><div class="chat-title" id="chatTitle">Elegí una conversación</div>
+        <div class="chat-sub" id="chatSub"></div></div>
+    </div>
+    <div class="msgs" id="msgs"></div>
+    <div class="reply hidden" id="replyBar"><span id="replyText"></span><button id="replyCancel">✕</button></div>
+    <form class="composer" id="composer">
+      <textarea id="input" rows="1" placeholder="Escribí un mensaje…" disabled></textarea>
+      <span class="bytes" id="bytes"></span>
+      <button type="submit" id="sendBtn" disabled>Enviar</button>
+    </form>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
