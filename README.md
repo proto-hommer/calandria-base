@@ -3,7 +3,7 @@
 **Un cliente web para el nodo base de una red Meshtastic: lo dejás conectado a una PC y tenés el chat, el
 mapa, los nodos, el grupo y un bot de IA local en el navegador, desde la PC o desde el celular.**
 
-Versión **0.2.1** (alpha) | Windows o Mac | *powered by Meshtastic®*
+Versión **0.2.2** (alpha) | Windows o Mac | *powered by Meshtastic®*
 
 [![Bajar](https://img.shields.io/badge/bajar-ZIP-2ea44f)](https://github.com/proto-hommer/calandria-base/archive/refs/heads/main.zip)
 
@@ -20,6 +20,10 @@ Versión **0.2.1** (alpha) | Windows o Mac | *powered by Meshtastic®*
   <img src="docs/img/entrar.png" alt="Entrar con usuario o sin usuario" width="24%"/>
 </p>
 <p align="center"><i>La intro (la misma de CalandriApp) y la pantalla para entrar desde otro aparato: con usuario, o sin usuario como cliente común.</i></p>
+
+> Las capturas son del **modo demo** (`python -m base --demo`): una salida de campo inventada en el valle de
+> Calamuchita, con la base fija en Los Reartes y un grupo repartido entre el sendero, la cumbre y Villa
+> General Belgrano. Es el mismo escenario de las capturas de CalandriApp. Ninguna posición es de nadie real.
 
 * * *
 
@@ -44,7 +48,7 @@ que pasó mientras no mirabas). Cada mensaje tuyo dice si llegó: `enviando…`,
 escribirle en privado, y arriba del cuadro los **mensajes rápidos** del nodo. El contador avisa cuando el
 mensaje no entra en un paquete (200 bytes; los acentos cuentan doble).
 
-<p align="center"><img src="docs/img/mensajes.png" alt="Un privado con respuestas del bot" width="90%"/></p>
+<p align="center"><img src="docs/img/mensajes.png" alt="El chat del grupo durante la salida" width="90%"/></p>
 
 <p><img src="docs/img/titulos/s-nodos-y-mapa.png" alt="Nodos y mapa" height="26"/></p>
 
@@ -55,6 +59,8 @@ directo, pintado donde estaba el otro, de "al límite" a "fuerte") y **REP** (mo
 Se ven los waypoints del grupo, y con **clic derecho** (o mantener apretado en el celular) se crea uno.
 
 <p align="center"><img src="docs/img/nodos-y-bot.png" alt="El grupo en la lista de nodos y el panel Preguntale al bot" width="90%"/></p>
+<p align="center"><img src="docs/img/medido.png" alt="RAS y MED: los rastros del día y lo medido de verdad" width="90%"/></p>
+<p align="center"><i>Arriba, el grupo en el mapa y una duda al bot. Abajo, con <b>RAS</b> y <b>MED</b>: los rastros del día y, en puntos, cada paquete que la base oyó directo de Ana mientras caminaba (de amarillo = fuerte a naranja = al límite).</i></p>
 
 <p><img src="docs/img/titulos/s-la-ficha-de-un-nodo.png" alt="La ficha de un nodo" height="26"/></p>
 
@@ -72,10 +78,14 @@ zona de Fresnel, el margen y si el enlace **pasa**. El relieve (SRTM) y el monte
 ([calandria-datos](https://github.com/proto-hommer/calandria-datos)) se bajan solos la primera vez.
 
 <p align="center">
-  <img src="docs/img/ficha.png" alt="Ficha de un nodo con Medir señal" width="38%"/>
+  <img src="docs/img/ficha.png" alt="Ficha de un nodo con Medir señal" width="52%"/>
   &nbsp;
-  <img src="docs/img/perfil.png" alt="Perfil del terreno entre la base y un nodo" width="55%"/>
+  <img src="docs/img/perfil.png" alt="Perfil del terreno entre la base y un nodo" width="41%"/>
 </p>
+<p align="center"><img src="docs/img/alcance.png" alt="Ver alcance: la señal de la base en 25 km, con el relieve" width="90%"/></p>
+<p align="center"><i>Sofi está en la cumbre, a 18 km: el perfil muestra que el cerro tapa la línea de vista, y por eso le llega
+en 3 saltos (Medir señal muestra cuáles). Abajo, el alcance de la base: las sombras rectas son los cerros que
+tapan.</i></p>
 
 <p><img src="docs/img/titulos/s-el-grupo-y-la-base.png" alt="El grupo y la base" height="26"/></p>
 
@@ -172,6 +182,7 @@ como `http://192.168.1.19:8323`) y la clave de **base**. No queda abierta a inte
 | `--lan` | Abre la página para los aparatos de la misma red (es lo que hace `iniciar`). |
 | `--http 8323` | El puerto de la página. |
 | `--db data/base.db` | Dónde guarda el historial. |
+| `--demo` | Sin nodo: un grupo inventado (el de las capturas) para probar la página. Arranca de cero cada vez. |
 
 * * *
 
@@ -213,7 +224,7 @@ pasadas a Python con numpy.
 |---|---|---|
 | [**CalandriApp**](https://github.com/proto-hommer/calandriapp) | La app Android. Anda con **cualquier** nodo Meshtastic con Bluetooth. | [![app](https://img.shields.io/github/v/release/proto-hommer/calandriapp?label=&color=2ea44f)](https://github.com/proto-hommer/calandriapp/releases/latest) |
 | [**Calandria MK1 epaper**](https://github.com/proto-hommer/calandria-mk1-epaper) | Un nodo de bolsillo con pantalla e-paper, hecho a mano, y su firmware. | [![mk1](https://img.shields.io/github/v/release/proto-hommer/calandria-mk1-epaper?label=&color=ff7a2f)](https://github.com/proto-hommer/calandria-mk1-epaper/releases/latest) |
-| **Calandria Base** (este repo) | El cliente web para un nodo fijo conectado a una PC, con bot de IA. | 0.2 alpha |
+| **Calandria Base** (este repo) | El cliente web para un nodo fijo conectado a una PC, con bot de IA. | 0.2.2 alpha |
 | [**Calandria Flasher**](https://github.com/proto-hommer/calandria-flasher) | Una página web para instalarle el firmware al MK1 por USB. | [abrir](https://proto-hommer.github.io/calandria-flasher/) |
 | [**calandria-datos**](https://github.com/proto-hommer/calandria-datos) | Los datos de monte y ciudad para calcular el alcance. | — |
 

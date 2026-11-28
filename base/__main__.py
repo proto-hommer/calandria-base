@@ -25,12 +25,22 @@ def main():
     ap.add_argument("--lan", action="store_true",
                     help="abrirla también desde el celular u otra PC de la red de casa (pide clave)")
     ap.add_argument("--db", default="data/base.db", help="base de datos (data/base.db)")
+    ap.add_argument("--demo", action="store_true",
+                    help="sin nodo: un grupo inventado para probar la página o sacar capturas")
     a = ap.parse_args()
+    if a.demo:
+        a.db = "data/demo/base.db"
+        Path(a.db).unlink(missing_ok=True)  # cada vez desde cero, con la hora de ahora
+        Path(a.db).parent.mkdir(parents=True, exist_ok=True)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     logging.getLogger("meshtastic").setLevel(logging.WARNING)
     store = Store(Path(a.db))
-    radio = Radio(store, a.port, a.ble)
+    if a.demo:
+        from .demo import DemoRadio
+        radio = DemoRadio(store, None)
+    else:
+        radio = Radio(store, a.port, a.ble)
     bot = Bot(store, radio, Path(a.db).parent / "bot.json")
     host, password = a.host, None
     if a.lan or host not in ("127.0.0.1", "localhost"):
@@ -42,7 +52,7 @@ def main():
             print(f"  desde el celular (misma WiFi): http://{ip}:{a.http}")
         print(f"  clave: {password}   (está en {Path(a.db).parent / 'clave.txt'})")
     data = Path(a.db).parent
-    app = create_app(store, radio, bot, Auth(data, password), terrain.Tiles(data))
+    app = create_app(store, radio, bot, Auth(data, password), terrain.Tiles(Path("data") if a.demo else data))
     uvicorn.run(app, host=host, port=a.http, log_level="warning")
 
 
