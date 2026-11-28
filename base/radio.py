@@ -85,6 +85,43 @@ class Radio:
     def start(self):
         threading.Thread(target=self._loop, name="radio", daemon=True).start()
 
+    # --- con qué nodo se conecta (USB o Bluetooth), elegible desde la página ---
+
+    def link(self) -> dict:
+        return {"port": self.port, "ble": self.ble, "connected": self.connected,
+                "now": f"Bluetooth {self.ble}" if self.ble else (self.port or "USB (lo busca solo)")}
+
+    @staticmethod
+    def scan_usb() -> list[dict]:
+        from serial.tools import list_ports
+        out = []
+        for p in list_ports.comports():
+            if p.vid is None:
+                continue  # puertos internos de la PC (COM1…), no son nodos
+            out.append({"port": p.device, "name": p.description or p.device, "serial": p.serial_number or ""})
+        return out
+
+    @staticmethod
+    def scan_ble(secs: float = 6) -> list[dict]:
+        import asyncio
+        from bleak import BleakScanner
+        SERVICE = "6ba1b218-15a8-461f-9fa8-5dcae273eafd"
+
+        async def go():
+            found = await BleakScanner.discover(secs, return_adv=True)
+            return [{"address": d.address, "name": d.name or adv.local_name or d.address, "rssi": adv.rssi}
+                    for d, adv in found.values() if SERVICE in [u.lower() for u in adv.service_uuids]]
+        return sorted(asyncio.run(go()), key=lambda x: -(x["rssi"] or -999))
+
+    def set_link(self, port: str | None, ble: str | None):
+        """Cambiar de nodo sin reiniciar el programa: se suelta el actual (avisándole) y se conecta al nuevo."""
+        self.port, self.ble = (port or None), (ble or None)
+        if self.iface is not None:
+            iface, self.iface, self.connected = self.iface, None, False
+            threading.Thread(target=iface.close, daemon=True).start()
+        self._lost.set()  # el bucle de conexión arranca de nuevo con el nodo elegido
+        self.emit({"type": "state", "state": self.state()})
+
     def close(self):
         """Al cerrar el programa: avisarle al nodo que nos vamos. Si no, el firmware sigue mandando todo
         por el USB durante 15 minutos (SerialConsole.cpp) y un celular que se conecte por Bluetooth a ese

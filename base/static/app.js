@@ -958,7 +958,11 @@ const ROLE_TEXT = {
 async function renderGroup() {
   const box = $("groupBody"); box.replaceChildren(el("p", "muted", "Leyendo…"));
   let g;
-  try { g = await api("/api/group"); } catch (e) { box.replaceChildren(el("p", "err", "✗ " + e.message)); return; }
+  try { g = await api("/api/group"); } catch (e) {
+    box.replaceChildren(el("p", "err", "✗ " + e.message));
+    if (isAdmin()) box.append(linkCard());  // sin nodo, lo primero es poder elegir uno
+    return;
+  }
   box.replaceChildren();
   const groups = g.groups || [];
   const c1 = el("div", "card");
@@ -1028,7 +1032,42 @@ async function renderGroup() {
   if (!isAdmin()) { c2.replaceChildren(el("div", "label", "La base"), el("h2", "", g.me?.long || "Base"),
     el("p", "muted", `${(g.role || "").replace(/_/g, " ")} · ${ROLE_TEXT[g.role] || ""}`)); }
   box.append(c2);
-  if (isAdmin()) box.append(await baseConfigCard());
+  if (isAdmin()) box.append(linkCard(), await baseConfigCard());
+}
+
+// Conexión: con qué nodo habla la base (USB o Bluetooth). Buscar y elegir sin reiniciar el programa.
+function linkCard() {
+  const c = el("div", "card");
+  c.append(el("div", "label", "Conexión"), el("h2", "", "El nodo de la base"));
+  const now = el("p", "muted"); c.append(now);
+  api("/api/link").then((l) => { now.textContent = `Ahora: ${l.now}${l.connected ? " · enlazado" : " · sin enlace"}`; }).catch(() => {});
+  const list = el("div", "linklist");
+  const search = el("button", "btn primary", "Buscar nodos");
+  const pick = (body, label) => async () => {
+    try {
+      await api("/api/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      list.replaceChildren(el("p", "muted", `Conectando a ${label}… (por Bluetooth puede tardar un minuto, y la primera vez hay que emparejarlo en el sistema)`));
+    } catch (e) { errLine(c, e.message); }
+  };
+  search.onclick = async () => {
+    search.disabled = true; search.textContent = "Buscando… (unos 8 s)";
+    list.replaceChildren();
+    try {
+      const r = await api("/api/link/scan");
+      const row = (title, sub, onclick) => { const b = el("button", "linkrow"); b.append(el("div", "", title), el("div", "label", sub)); b.onclick = onclick; return b; };
+      list.append(el("div", "label", "Por USB"));
+      if (!r.usb.length) list.append(el("p", "muted small", "No hay nada enchufado por USB."));
+      for (const u of r.usb) list.append(row(u.port, u.name, pick({ port: u.port }, u.port)));
+      list.append(el("div", "label", "Por Bluetooth"));
+      if (r.bleError) list.append(el("p", "muted small", "No se pudo buscar por Bluetooth: " + r.bleError));
+      else if (!r.ble.length) list.append(el("p", "muted small", "No se ve ningún nodo Meshtastic. Si está emparejado y conectado a otro aparato (o al sistema), no se anuncia: soltalo de ahí."));
+      for (const b of r.ble) list.append(row(b.name, `${b.rssi ?? "?"} dBm · ${b.address}`, pick({ ble: b.address }, b.name)));
+      list.append(el("p", "muted small", "Por USB es lo más firme. El Bluetooth de la base es experimental: en Windows suele cortarse; en Mac anda, y si se traba, olvidá el nodo en Bluetooth y emparejalo de nuevo."));
+    } catch (e) { errLine(c, e.message); }
+    search.disabled = false; search.textContent = "Buscar de nuevo";
+  };
+  c.append(search, list);
+  return c;
 }
 
 // Configuración de la base: lo básico de la radio y la posición, y reiniciarla.

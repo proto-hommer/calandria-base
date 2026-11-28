@@ -331,3 +331,8 @@ body[data-role="guest"] .ai-only { display: none !important; }
 .gcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 10px 0; background: var(--bg); }
 .gcard .gname { font: 700 16px/22px var(--sans); }
 pre.chs { font: 500 12px/18px var(--mono); white-space: pre-wrap; margin: 0; }
+
+/* --- conexión: lista de nodos para elegir --- */
+.linklist { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.linkrow { text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface-hi); }
+.linkrow:hover { border-color: var(--text); }

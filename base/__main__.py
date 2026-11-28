@@ -40,7 +40,16 @@ def main():
         from .demo import DemoRadio
         radio = DemoRadio(store, None)
     else:
-        radio = Radio(store, a.port, a.ble)
+        port, ble = a.port, a.ble
+        saved = Path(a.db).parent / "conexion.json"
+        if not port and not ble and saved.is_file():  # el nodo que se eligió la última vez en la página
+            import json
+            try:
+                c = json.loads(saved.read_text(encoding="utf-8"))
+                port, ble = c.get("port"), c.get("ble")
+            except (OSError, ValueError):
+                pass
+        radio = Radio(store, port, ble)
     bot = Bot(store, radio, Path(a.db).parent / "bot.json")
     host, password = a.host, None
     if a.lan or host not in ("127.0.0.1", "localhost"):
@@ -52,7 +61,8 @@ def main():
             print(f"  desde el celular (misma WiFi): http://{ip}:{a.http}")
         print(f"  clave: {password}   (está en {Path(a.db).parent / 'clave.txt'})")
     data = Path(a.db).parent
-    app = create_app(store, radio, bot, Auth(data, password), terrain.Tiles(Path("data") if a.demo else data))
+    app = create_app(store, radio, bot, Auth(data, password), terrain.Tiles(Path("data") if a.demo else data),
+                     None if a.demo else data)
     on_close(radio.close)
     uvicorn.run(app, host=host, port=a.http, log_level="warning")
 

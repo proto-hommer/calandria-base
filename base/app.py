@@ -1,5 +1,6 @@
 """Servidor web: API + WebSocket + la página. Por defecto solo escucha en esta PC (127.0.0.1)."""
 import asyncio
+import json
 import time
 from pathlib import Path
 
@@ -31,15 +32,16 @@ class SendBody(BaseModel):
     replyId: int | None = None
 
 
-def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.Tiles) -> FastAPI:
+def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.Tiles,
+               data_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="Calandria Base", docs_url=None, redoc_url=None)
     clients: set[asyncio.Queue] = set()
     loop: dict = {}
     OPEN = {"/login", "/login/invitado", "/static/style.css", "/static/intro.js"}
     # Lo que cambia la base, el grupo o los usuarios: solo administrador.
-    ADMIN_POST = ("/api/group/", "/api/base/", "/api/users", "/api/bot", "/api/canned", "/api/favorite/",
+    ADMIN_POST = ("/api/group/", "/api/base/", "/api/link", "/api/users", "/api/bot", "/api/canned", "/api/favorite/",
                   "/api/forget/", "/api/antenna/")
-    ADMIN_GET = ("/api/users", "/api/bot")
+    ADMIN_GET = ("/api/users", "/api/bot", "/api/link/scan")
     # La IA: con usuario (no los invitados).
     AI = ("/api/ask", "/asistente")
 
@@ -351,6 +353,32 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     def base_owner(body: dict):
         act(radio.set_owner, str(body.get("long", "")), str(body.get("short", "")), body.get("role") or None)
         return {"ok": True}
+
+    # --- conexión: con qué nodo (USB o Bluetooth) ---
+    link_file = data_dir / "conexion.json" if data_dir else None
+
+    @app.get("/api/link")
+    def link_get():
+        return radio.link()
+
+    @app.get("/api/link/scan")
+    def link_scan():
+        out = {"usb": radio.scan_usb(), "ble": [], "bleError": None}
+        try:
+            out["ble"] = radio.scan_ble()
+        except Exception as e:  # sin Bluetooth en la PC, o apagado
+            out["bleError"] = str(e)
+        return out
+
+    @app.post("/api/link")
+    def link_set(body: dict):
+        port, ble = (body.get("port") or None), (body.get("ble") or None)
+        if not port and not ble:
+            raise HTTPException(400, "Elegí un nodo")
+        radio.set_link(port, ble)
+        if link_file:
+            link_file.write_text(json.dumps({"port": port, "ble": ble}), encoding="utf-8")
+        return radio.link()
 
     @app.get("/api/base/config")
     def base_config():
