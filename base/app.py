@@ -10,6 +10,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import base64
+
+from . import terrain
 from .auth import COOKIE, LOGIN_PAGE, Auth
 from .bot import Bot
 from .radio import Radio
@@ -28,35 +31,82 @@ class SendBody(BaseModel):
     replyId: int | None = None
 
 
-def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth) -> FastAPI:
+def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.Tiles) -> FastAPI:
     app = FastAPI(title="Calandria Base", docs_url=None, redoc_url=None)
     clients: set[asyncio.Queue] = set()
     loop: dict = {}
     OPEN = {"/login", "/static/style.css"}
+    # Lo único que ve un usuario del bot: el asistente.
+    BOT_PATHS = {"/asistente", "/api/ask", "/api/me", "/logout", "/static/asistente.js", "/static/style.css",
+                 "/static/intro.js"}
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         host = request.client.host if request.client else None
-        if request.url.path in OPEN or auth.ok(host, request.cookies.get(COOKIE)):
+        path = request.url.path
+        who = auth.who(host, request.cookies.get(COOKIE))
+        if path in OPEN or (who and (who[1] == "admin" or path in BOT_PATHS)):
+            request.state.who = who
             return await call_next(request)
-        if request.url.path.startswith("/api/"):
-            return JSONResponse({"detail": "Falta la clave"}, 401)
+        if who:  # usuario del bot pidiendo algo de administrador
+            return JSONResponse({"detail": "Solo para quien maneja la base"}, 403) if path.startswith("/api/") \
+                else RedirectResponse("/asistente", 303)
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "Falta entrar"}, 401)
         return RedirectResponse("/login", 303)
 
     @app.get("/login")
     def login_page(error: str = ""):
-        msg = '<p class="err">Esa clave no es.</p>' if error else ""
+        msg = '<p class="err">Usuario o contraseña incorrectos.</p>' if error else ""
         return HTMLResponse(LOGIN_PAGE.replace("{error}", msg))
 
     @app.post("/login")
     async def login(request: Request):
-        typed = (parse_qs((await request.body()).decode("utf-8", "ignore")).get("clave") or [""])[0]
-        if not auth.check(typed):
+        form = parse_qs((await request.body()).decode("utf-8", "ignore"))
+        user = (form.get("usuario") or [""])[0].strip().lower() or "base"
+        role = auth.login(user, (form.get("clave") or [""])[0])
+        if not role:
             await asyncio.sleep(1)  # frena a quien prueba claves de a montones
             return RedirectResponse("/login?error=1", 303)
-        r = RedirectResponse("/", 303)
-        r.set_cookie(COOKIE, auth.token, max_age=90 * 86400, httponly=True, samesite="strict")
+        r = RedirectResponse("/" if role == "admin" else "/asistente", 303)
+        r.set_cookie(COOKIE, auth.token(user, role), max_age=90 * 86400, httponly=True, samesite="strict")
         return r
+
+    @app.get("/logout")
+    def logout():
+        r = RedirectResponse("/login", 303)
+        r.delete_cookie(COOKIE)
+        return r
+
+    @app.get("/api/me")
+    def me(request: Request):
+        u, role = request.state.who
+        return {"user": u, "role": role}
+
+    @app.get("/asistente")
+    def asistente():
+        return FileResponse(STATIC / "asistente.html")
+
+    # --- usuarios (solo administrador) ---
+    @app.get("/api/users")
+    def users():
+        return auth.list()
+
+    @app.post("/api/users")
+    def user_set(body: dict):
+        try:
+            auth.set_user(str(body.get("user", "")), str(body.get("password", "")), str(body.get("role", "bot")))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return auth.list()
+
+    @app.delete("/api/users/{user}")
+    def user_delete(user: str):
+        try:
+            auth.delete_user(user)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return auth.list()
 
     @app.on_event("startup")
     async def _startup():
@@ -132,6 +182,122 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth) -> FastAPI:
     def waypoints():
         return store.waypoints()
 
+    # --- antena, alcance, perfil y cobertura (como la ficha de la app) ---
+    @app.get("/api/antennas")
+    def antennas():
+        return store.antennas()
+
+    @app.post("/api/antenna/{node}")
+    def antenna_set(node: int, body: dict | None = None):
+        if body:
+            a = terrain.Antenna.from_dict(body)
+            if not (-10 <= a.gainDbi <= 30 and 0 <= a.heightM <= 500 and 0 <= a.cableDb <= 30 and 0 <= a.txDbm <= 30):
+                raise HTTPException(400, "Valores fuera de rango")
+            store.set_antenna(node, a.__dict__)
+        else:
+            store.set_antenna(node, None)
+        return store.antennas()
+
+    def ant_of(num: int) -> tuple[terrain.Antenna, bool]:
+        """La antena cargada del nodo, o la de uno de mano (supuesta)."""
+        a = terrain.Antenna.from_dict(store.antennas().get(num))
+        return (a, False) if a else (terrain.HANDHELD, True)
+
+    def node_pos(num: int) -> dict:
+        n = next((n for n in radio.nodes() if n["num"] == num), None)
+        if not n or n.get("lat") is None:
+            raise HTTPException(400, "Ese nodo no tiene posición")
+        return n
+
+    @app.get("/api/estimate/{node}")
+    def estimate(node: int):
+        a, guess = ant_of(node)
+        return {"antenna": a.__dict__, "guess": guess,
+                "estimate": terrain.estimate(a, radio.lora().get("preset", "LONG_FAST"))}
+
+    @app.get("/api/profile/{node}")
+    def profile(node: int):
+        me = radio.me
+        a_n, b_n = node_pos(me), node_pos(node)
+        a_ant, a_guess = ant_of(me)
+        b_ant, b_guess = ant_of(node)
+        lora = radio.lora()
+        r = terrain.profile(tiles, (a_n["lat"], a_n["lon"]), a_ant, (b_n["lat"], b_n["lon"]), b_ant,
+                            lora.get("freqMHz", 915.0), lora.get("preset", "LONG_FAST"))
+        if r is None:
+            raise HTTPException(503, "No se pudo bajar el relieve de esta zona (¿sin internet?).")
+        r.update(aName=a_n["short"], bName=b_n["short"], aAnt=a_ant.__dict__, bAnt=b_ant.__dict__,
+                 aGuess=a_guess, bGuess=b_guess, attribution=terrain.DEM_ATTRIBUTION,
+                 coverAttribution=terrain.COVER_ATTRIBUTION)
+        return r
+
+    @app.get("/api/coverage/{node}")
+    def coverage(node: int):
+        n = node_pos(node)
+        a, guess = ant_of(node)
+        lora = radio.lora()
+        r = terrain.coverage(tiles, n["lat"], n["lon"], a, lora.get("freqMHz", 915.0), lora.get("preset", "LONG_FAST"))
+        if "error" in r:
+            raise HTTPException(503, r["error"])
+        r["png"] = "data:image/png;base64," + base64.b64encode(r["png"]).decode()
+        r["guess"] = guess
+        return r
+
+    # --- mensajes rápidos, waypoints, grupo y la base ---
+    @app.get("/api/canned")
+    def canned():
+        return act(radio.canned)
+
+    @app.post("/api/canned")
+    def canned_set(body: dict):
+        act(radio.set_canned, list(body.get("messages") or []))
+        return radio._canned
+
+    @app.post("/api/waypoints")
+    def waypoint_new(body: dict):
+        try:
+            return radio.send_waypoint(str(body.get("name", "")), str(body.get("description", "")),
+                                       float(body["lat"]), float(body["lon"]), int(body.get("icon") or 0),
+                                       float(body.get("expireHours") or 0))
+        except (KeyError, TypeError) as e:
+            raise HTTPException(400, f"Faltan datos ({e})")
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e))
+
+    @app.delete("/api/waypoints/{wid}")
+    def waypoint_delete(wid: int):
+        act(radio.delete_waypoint, wid)
+        return {"ok": True}
+
+    @app.get("/api/group")
+    def group_get():
+        return act(radio.group)
+
+    @app.post("/api/group/join")
+    def group_join(body: dict):
+        act(radio.join_group, str(body.get("url", "")))
+        return act(radio.group)
+
+    @app.post("/api/group/create")
+    def group_create(body: dict):
+        act(radio.create_group, str(body.get("name", "")))
+        return act(radio.group)
+
+    @app.post("/api/group/rename")
+    def group_rename(body: dict):
+        act(radio.rename_group, str(body.get("name", "")))
+        return act(radio.group)
+
+    @app.post("/api/base/owner")
+    def base_owner(body: dict):
+        act(radio.set_owner, str(body.get("long", "")), str(body.get("short", "")))
+        return {"ok": True}
+
+    @app.post("/api/base/role")
+    def base_role(body: dict):
+        act(radio.set_role, str(body.get("role", "")))
+        return {"ok": True}
+
     @app.post("/api/send")
     def send(body: SendBody):
         try:
@@ -162,7 +328,8 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth) -> FastAPI:
 
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
-        if not auth.ok(sock.client.host if sock.client else None, sock.cookies.get(COOKIE)):
+        who = auth.who(sock.client.host if sock.client else None, sock.cookies.get(COOKIE))
+        if not who or who[1] != "admin":
             await sock.close(code=4401)
             return
         await sock.accept()

@@ -6,7 +6,9 @@ import time
 from typing import Callable
 
 from google.protobuf import json_format
-from meshtastic.protobuf import mesh_pb2, portnums_pb2
+from meshtastic.protobuf import config_pb2, mesh_pb2, portnums_pb2
+
+from . import group as grp
 
 from meshtastic.serial_interface import SerialInterface
 from meshtastic.util import findPorts
@@ -322,6 +324,149 @@ class Radio:
         if n and (n.get("user") or {}).get("id"):
             (self.iface.nodes or {}).pop(n["user"]["id"], None)
         self.emit({"type": "forget", "node": num})
+
+    # --- la radio del nodo ---
+
+    def lora(self) -> dict:
+        if not (self.iface and self.iface.localNode):
+            return {}
+        l = self.iface.localNode.localConfig.lora
+        LoRa = config_pb2.Config.LoRaConfig
+        return {"region": LoRa.RegionCode.Name(l.region), "preset": LoRa.ModemPreset.Name(l.modem_preset),
+                "slot": l.channel_num, "hopLimit": l.hop_limit, "txEnabled": l.tx_enabled, "txPower": l.tx_power,
+                "freqMHz": grp.frequency_mhz(l)}
+
+    def role(self) -> str:
+        if not (self.iface and self.iface.localNode):
+            return ""
+        return config_pb2.Config.DeviceConfig.Role.Name(self.iface.localNode.localConfig.device.role)
+
+    def _need(self):
+        if not (self.iface and self.connected):
+            raise RuntimeError("La base no está conectada")
+        return self.iface.localNode
+
+    def _run(self, f, timeout: float = 20):
+        """Llamadas de la librería que esperan al nodo (y algunas cortan el programa si fallan)."""
+        out: dict = {}
+
+        def go():
+            try:
+                out["v"] = f()
+            except SystemExit as e:
+                out["e"] = RuntimeError(str(e) or "El nodo no aceptó el cambio")
+            except Exception as e:
+                out["e"] = e
+        t = threading.Thread(target=go, daemon=True)
+        t.start()
+        t.join(timeout)
+        if t.is_alive():
+            raise RuntimeError("El nodo no contestó a tiempo")
+        if "e" in out:
+            raise out["e"]
+        return out.get("v")
+
+    # --- mensajes rápidos (canned messages del nodo, como los chips de la app) ---
+
+    def canned(self) -> list[str]:
+        node = self._need()
+        if getattr(self, "_canned", None) is None:
+            s = self._run(node.get_canned_message, 30) or ""
+            self._canned = [m for m in s.split("|") if m.strip()]
+        return self._canned
+
+    def set_canned(self, messages: list[str]):
+        node = self._need()
+        msgs = [m.strip().replace("|", "/") for m in messages if m.strip()]
+        joined = "|".join(msgs)
+        if len(joined) > 200:
+            raise ValueError("Entre todos tienen que sumar menos de 200 letras")
+        node.cannedPluginMessage = None
+        self._run(lambda: node.set_canned_message(joined))
+        self._canned = msgs
+
+    # --- waypoints ---
+
+    def send_waypoint(self, name: str, description: str, lat: float, lon: float, icon: int, expire_h: float) -> dict:
+        self._need()
+        name, description = name.strip()[:29], description.strip()[:99]
+        if not name:
+            raise ValueError("Falta el nombre")
+        expire = int(time.time() + expire_h * 3600) if expire_h > 0 else 0
+        p = self.iface.sendWaypoint(name, description, icon or 0x1F4CD, expire, latitude=lat, longitude=lon,
+                                    channelIndex=0)
+        wid = getattr(p.decoded, "waypoint", None)
+        w = mesh_pb2.Waypoint()
+        try:
+            w.ParseFromString(p.decoded.payload)
+            wid = w.id
+        except Exception:
+            wid = p.id
+        self.store.save_waypoint(wid, self.me, {"name": name, "description": description, "lat": lat, "lon": lon,
+                                                "icon": icon or 0x1F4CD, "expire": expire})
+        self.emit({"type": "waypoints", "waypoints": self.store.waypoints()})
+        return {"id": wid}
+
+    def delete_waypoint(self, wid: int):
+        self._need()
+        self.iface.deleteWaypoint(wid, channelIndex=0)
+        self.store.delete_waypoint(wid)
+        self.emit({"type": "waypoints", "waypoints": self.store.waypoints()})
+
+    # --- el grupo y la base (como la pestaña Grupo de la app) ---
+
+    def group(self) -> dict:
+        node = self._need()
+        from meshtastic.protobuf import apponly_pb2, channel_pb2
+        cs = apponly_pb2.ChannelSet()
+        for c in node.channels or []:
+            if c.role in (channel_pb2.Channel.Role.PRIMARY, channel_pb2.Channel.Role.SECONDARY):
+                cs.settings.append(c.settings)
+        cs.lora_config.CopyFrom(node.localConfig.lora)
+        primary = cs.settings[0] if len(cs.settings) else None
+        return {"name": primary.name if primary else "", "private": bool(primary and grp.is_private(primary)),
+                "url": grp.to_url(cs), "channels": grp.describe(cs), "lora": self.lora(), "role": self.role(),
+                "me": self.state().get("me")}
+
+    def apply_group(self, cs):
+        node = self._need()
+        self._run(lambda: grp.apply(node, cs), 40)
+        self.emit({"type": "state", "state": self.state()})
+
+    def join_group(self, url: str):
+        cs = grp.from_url(url)
+        if cs is None:
+            raise ValueError("Ese link no es un grupo de Meshtastic.")
+        self.apply_group(cs)
+
+    def create_group(self, name: str):
+        name = name.strip()
+        if not name or len(name.encode()) > grp.MAX_NAME:
+            raise ValueError(f"Nombre de 1 a {grp.MAX_NAME} letras")
+        self.apply_group(grp.create(name, self._need().localConfig.lora))
+
+    def rename_group(self, name: str):
+        name = name.strip()
+        if not name or len(name.encode()) > grp.MAX_NAME:
+            raise ValueError(f"Nombre de 1 a {grp.MAX_NAME} letras")
+        cs = grp.from_url(self.group()["url"])
+        cs.settings[0].name = name
+        self.apply_group(cs)
+
+    def set_owner(self, long_name: str, short_name: str):
+        node = self._need()
+        long_name, short_name = long_name.strip(), short_name.strip()
+        if not long_name or not short_name or len(short_name.encode()) > 4 or len(long_name.encode()) > 39:
+            raise ValueError("Nombre largo hasta 39 letras y corto hasta 4")
+        self._run(lambda: node.setOwner(long_name=long_name, short_name=short_name))
+
+    def set_role(self, role: str):
+        node = self._need()
+        Role = config_pb2.Config.DeviceConfig.Role
+        if role not in ("CLIENT", "CLIENT_MUTE", "CLIENT_BASE", "ROUTER", "ROUTER_LATE", "REPEATER", "TRACKER"):
+            raise ValueError("Rol inválido")
+        node.localConfig.device.role = Role.Value(role)
+        self._run(lambda: node.writeConfig("device"))
 
     # --- enviar ---
 

@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS waypoints (
     data    TEXT NOT NULL            -- name, description, lat, lon, icon, expire
 );
 
+CREATE TABLE IF NOT EXISTS antennas (
+    num   INTEGER PRIMARY KEY,       -- la antena de cada nodo, cargada a mano (como en la app)
+    data  TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS members (
     num   INTEGER PRIMARY KEY,       -- nodos oídos en el canal privado del grupo (índice 0)
     since REAL NOT NULL
@@ -208,6 +213,19 @@ class Store:
                 continue
             out.append({"id": r["id"], "node": r["node"], "ts": r["ts"], **d})
         return out
+
+    def antennas(self) -> dict[int, dict]:
+        with self.lock:
+            return {r["num"]: json.loads(r["data"]) for r in self.db.execute("SELECT * FROM antennas").fetchall()}
+
+    def set_antenna(self, num: int, data: dict | None):
+        with self.lock:
+            if data is None:
+                self.db.execute("DELETE FROM antennas WHERE num = ?", (num,))
+            else:
+                self.db.execute("INSERT INTO antennas VALUES (?, ?) ON CONFLICT(num) DO UPDATE SET data = excluded.data",
+                                (num, json.dumps(data)))
+            self.db.commit()
 
     def add_member(self, num: int) -> bool:
         with self.lock:

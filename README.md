@@ -84,13 +84,34 @@ nodo por Bluetooth (falta confirmarlo con más nodos).
   barras y distancia desde la base; **Mensaje**, **Medir señal** (como el MK1: la ida y la vuelta con el
   SNR de cada salto, el enlace y el salto más débil) y **Más** (batería, SNR, rastro, ★ favorito,
   pedir datos, olvidar). **Ocultar 1 min** lo saca del mapa un minuto, para que no tape lo que querés
-  mostrar. Clic en uno
+  mostrar.
+- **Antena, alcance y perfil** (en "Más" de la ficha, como en la app): se carga la antena de cada nodo
+  (ganancia, altura, cable, potencia); **Ver alcance** pinta la cobertura con el relieve, el monte y la
+  ciudad (25 km alrededor), y **Perfil** muestra el corte del terreno entre la base y el nodo, con la línea
+  de vista, la zona de Fresnel, el margen y si el enlace pasa. Usa el relieve del SRTM y los datos de
+  [calandria-datos](https://github.com/proto-hommer/calandria-datos); se bajan solos y quedan en `data/`.
+- **Waypoints:** clic derecho en el mapa (o mantener apretado en el celular) para crear uno; lo ve todo
+  el grupo. Tocándolo se puede borrar.
+- **Mensajes rápidos:** los del nodo, arriba del cuadro de texto; se editan desde ahí.
+- **Grupo:** el QR y el link para sumar gente, los canales y la radio; unirse con un link, crear un grupo
+  nuevo o cambiarle el nombre (igual que la pestaña Grupo de la app). Y la base: su nombre y su rol. Clic en uno
   para escribirle o ver su recorrido de las últimas 24 horas. Los mapas son de OpenStreetMap.
 - **Preguntale al bot:** abajo a la izquierda, un chat chico para dudas (LoRa, antenas, la app). No sale
   por la radio: lo contesta el modelo de la PC. La charla queda solo en ese navegador.
 - **Bot:** se prende y se apaga desde la página. Para cada lugar (privados, grupo, público) elegís si
   contesta **siempre**, **si lo nombran** o **nunca**. "Si lo nombran" es cuando el mensaje dice `bot`,
   `ia:` o el nombre de la base, o cuando le responden a un mensaje del bot.
+
+## Usuarios
+
+Desde la misma PC se entra sin clave. Desde otro aparato hace falta usuario y contraseña:
+
+- **base** con la clave de `data/clave.txt`: administra todo.
+- Los que se agreguen en la pestaña **Bot → Quién puede usar el bot**: como **administradores** o como
+  **solo el bot**. Los de "solo el bot" ven únicamente el asistente (`/asistente`): no ven el mapa, los
+  mensajes ni los nodos, que es donde están las posiciones y el chat privado del grupo.
+
+Las contraseñas se guardan cifradas (PBKDF2) en `data/usuarios.json`.
 
 ## El bot
 
@@ -114,8 +135,14 @@ primer mensaje. La configuración queda en `data/bot.json`.
 
 ## Lo que viene
 
-- Lo que falta de la app: alcance y perfil del terreno, antena de cada nodo, crear waypoints, mensajes
-  rápidos y la configuración del grupo.
+- Varias bases en la misma página (por ejemplo, una en casa y otra en el trabajo).
+
+## Datos
+
+- Relieve: SRTM, cortesía del U.S. Geological Survey (Terrain Tiles, AWS Open Data).
+- Monte y ciudad: © ESA WorldCover 2021 y altura de copas ETH (Lang et al. 2023), CC BY 4.0, datos
+  Copernicus Sentinel modificados.
+- Mapas: © colaboradores de OpenStreetMap.
 
 ## Licencia
 

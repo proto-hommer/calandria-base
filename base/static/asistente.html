@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es" data-theme="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calandria Base · Asistente</title>
+<script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "night"; } catch {}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="node">
+    <div class="short">ASISTENTE</div>
+    <div class="state on"><span class="dot"></span><span class="label">Calandria Base</span></div>
+  </div>
+  <div class="stats"><div class="stat"><div class="label">Usuario</div><div class="v" id="who">—</div></div></div>
+  <a class="theme label" href="/logout">Salir</a>
+</header>
+<main class="assist">
+  <div class="assist-msgs" id="msgs">
+    <div class="assist-hint">
+      <h2>Preguntale al bot</h2>
+      <p class="muted">Dudas sobre LoRa, Meshtastic, antenas, alcance o las apps de Calandria. Contesta un modelo de IA que
+        corre en la PC de la base: puede equivocarse, y no ve el mapa ni los mensajes de nadie.</p>
+    </div>
+  </div>
+  <form class="composer" id="form">
+    <div class="field"><textarea id="q" rows="1" maxlength="1000" placeholder="Tu pregunta"></textarea></div>
+    <button type="submit" class="send" id="send" aria-label="Preguntar">
+      <svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 11 L19 3 L13 19 L11 12 Z" fill="none" stroke-width="2" stroke-linejoin="round"/></svg>
+    </button>
+  </form>
+</main>
+<script src="/static/asistente.js"></script>
+<script src="/static/intro.js"></script>
+</body>
+</html>

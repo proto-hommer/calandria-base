@@ -7,6 +7,7 @@ import uvicorn
 
 import socket
 
+from . import terrain
 from .app import create_app
 from .auth import Auth, load_password
 from .bot import Bot
@@ -39,7 +40,9 @@ def main():
         for ip in lan_ips():
             print(f"  desde el celular (misma WiFi): http://{ip}:{a.http}")
         print(f"  clave: {password}   (está en {Path(a.db).parent / 'clave.txt'})")
-    uvicorn.run(create_app(store, radio, bot, Auth(password)), host=host, port=a.http, log_level="warning")
+    data = Path(a.db).parent
+    app = create_app(store, radio, bot, Auth(data, password), terrain.Tiles(data))
+    uvicorn.run(app, host=host, port=a.http, log_level="warning")
 
 
 def lan_ips() -> list[str]:

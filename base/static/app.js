@@ -212,6 +212,7 @@ async function openConv(conv) {
   updateBytes();
   if (!S.msgs.has(conv)) S.msgs.set(conv, await api(`/api/messages?conv=${encodeURIComponent(conv)}`));
   renderMsgs(); markRead(); renderConvs();
+  if (CANNED.list === null) loadCanned(); else renderCanned();
   $("input").focus();
 }
 function markRead() {
@@ -356,6 +357,9 @@ function setView(v) {
   $("chat").classList.toggle("hidden", v !== "chat");
   $("mapView").classList.toggle("hidden", v !== "map");
   $("botView").classList.toggle("hidden", v !== "bot");
+  $("groupView").classList.toggle("hidden", v !== "group");
+  if (v === "group") renderGroup();
+  if (v === "bot") renderUsers();
   if (v !== "chat") $("layout").classList.add("open");
   else if (!S.cur) $("layout").classList.remove("open");
   if (v === "map") showMap(); else renderCard();
@@ -424,6 +428,8 @@ function showMap() {
       maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(MAP.map);
     MAP.map.on("click", () => { if (MAP.selected != null) closeCard(); });
+    MAP.map.on("contextmenu", (e) => waypointDialog(e.latlng)); // clic derecho, o mantener apretado en el celular
+    loadAntennas();
     renderLegend();
     api("/api/waypoints").then((w) => { MAP.waypoints = w; renderWaypoints(); }).catch(() => {});
     api("/api/measurements").then((m) => { MAP.measurements = m; updateTools(); }).catch(() => {});
@@ -509,7 +515,8 @@ function renderWaypoints() {
     const mk = L.marker([w.lat, w.lon], { icon: L.divIcon({ className: "", html: wrap, iconSize: null, iconAnchor: [12, 12] }) })
       .bindPopup(() => { const d = el("div", "pop"); d.append(el("div", "t", w.name || "Waypoint"));
         if (w.description) d.append(el("div", "s", w.description));
-        d.append(el("div", "label", `de ${nodeShort(w.node)} · ${ago(w.ts)}`)); return d; })
+        d.append(el("div", "label", `de ${nodeShort(w.node)} · ${ago(w.ts)}`));
+        const del = el("button", "tbtn dim", "Borrar"); del.onclick = () => deleteWaypoint(w); d.append(del); return d; })
       .addTo(MAP.map);
     MAP.wps.set(w.id, mk);
   }
@@ -622,9 +629,10 @@ function renderCard() {
   more.onclick = () => { MAP.more = !MAP.more; renderCard(); };
   acts.append(more);
   box.append(acts);
-  if (!isMe(n)) {
-    const r = el("div", "card-row end");
-    r.append(textBtn("Ocultar 1 min", () => hideNode(n.num)));
+  if (!isMe(n) || (!MAP.more && MAP.rangeNode === n.num)) {
+    const r = el("div", "card-row" + (!MAP.more && MAP.rangeNode === n.num ? "" : " end"));
+    if (!MAP.more && MAP.rangeNode === n.num) r.append(textBtn("Ocultar alcance", () => { stopRange(); renderCard(); }));
+    if (!isMe(n)) r.append(textBtn("Ocultar 1 min", () => hideNode(n.num)));
     box.append(r);
   }
 
@@ -641,6 +649,14 @@ function renderCard() {
     if (extra.length) box.append(el("div", "label extra", extra.join(" · ")));
     const hw = [n.hw, n.role && n.role !== "CLIENT" ? n.role : null, n.id].filter(Boolean).join(" · ");
     if (hw) box.append(el("div", "label", hw.replace(/_/g, " ")));
+    const al = antennaLine(n);
+    if (al) box.append(el("div", "label extra", al));
+    if (MAP.rangeNode === n.num && MAP.coverageMsg) box.append(el("div", "muted note", MAP.coverageMsg));
+    const r0 = el("div", "card-row");
+    if (n.lat != null) r0.append(textBtn(MAP.rangeNode === n.num ? "Ocultar alcance" : "Ver alcance", () => (MAP.rangeNode === n.num ? (stopRange(), renderCard()) : startRange(n))));
+    r0.append(textBtn("Antena", () => antennaDialog(n)));
+    if (!isMe(n) && n.lat != null && basePos()) r0.append(textBtn("Perfil", () => profileDialog(n)));
+    box.append(r0);
     const r = el("div", "card-row");
     r.append(textBtn("Recorrido 24 h", () => showTrack(n.num)));
     if (!isMe(n)) {
@@ -722,6 +738,278 @@ function traceView(n) {
   }
   const again = el("button", "tbtn", "Medir otra vez"); again.onclick = () => traceTo(n); box.append(again);
   return box;
+}
+
+
+// ==================== diálogos ====================
+function modal(title, body, buttons) {
+  const back = el("div", "modal-back");
+  const box = el("div", "modal");
+  box.append(el("div", "modal-title label", title));
+  const content = el("div", "modal-body"); content.append(...[].concat(body)); box.append(content);
+  const row = el("div", "modal-acts");
+  const close = () => back.remove();
+  for (const [label, cls, fn] of buttons) {
+    const b = el("button", "btn " + (cls || ""), label);
+    b.onclick = async () => { if (!fn || (await fn(close)) !== false) close(); };
+    row.append(b);
+  }
+  box.append(row); back.append(box);
+  back.onclick = (e) => { if (e.target === back) close(); };
+  document.body.append(back);
+  box.querySelector("input, textarea, select")?.focus();
+  return { close, box, content };
+}
+function field(label, input) { const l = el("label", "fld"); l.append(el("span", "label", label), input); return l; }
+function inp(type, value, attrs = {}) { const i = el("input"); i.type = type; i.value = value ?? ""; Object.assign(i, attrs); return i; }
+const fmtNum = (v) => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1).replace(".", ","));
+const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0).replace(".", ",")} km`);
+function errLine(box, msg) { box.querySelector(".err")?.remove(); box.append(el("p", "err", "✗ " + msg)); }
+
+// ==================== antena (ANTENA DE …) ====================
+const ANT = { list: {} };
+async function loadAntennas() { try { ANT.list = await api("/api/antennas"); } catch {} }
+function antennaDialog(n) {
+  const a = ANT.list[n.num] || { gainDbi: 2, heightM: 1.5, cableDb: 0, txDbm: 22 };
+  const gain = inp("number", a.gainDbi, { step: "0.5" }), height = inp("number", a.heightM, { step: "0.5", min: 0 });
+  const cable = inp("number", a.cableDb, { step: "0.5", min: 0 }), power = inp("number", a.txDbm, { step: 1, min: 0, max: 30 });
+  const body = [el("p", "muted", "Meshtastic no manda la ganancia ni la altura de la antena: se cargan acá y sirven para el alcance y el perfil."),
+    field("Ganancia (dBi)", gain), field("Altura sobre el suelo (m)", height), field("Pérdida del cable (dB)", cable), field("Potencia (dBm)", power)];
+  const m = modal(`Antena de ${(n.short || n.id).toUpperCase()}`, body, [
+    ["Cancelar", "", null],
+    ["Borrar", "", async () => { ANT.list = await api(`/api/antenna/${n.num}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "null" }); stopRange(n.num); renderCard(); }],
+    ["Guardar", "primary", async () => {
+      try {
+        ANT.list = await api(`/api/antenna/${n.num}`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ gainDbi: +gain.value, heightM: +height.value, cableDb: +cable.value, txDbm: +power.value }) });
+        if (MAP.rangeNode === n.num) startRange(n); else renderCard();
+      } catch (e) { errLine(m.content, e.message); return false; }
+    }],
+  ]);
+}
+
+// ==================== alcance (Ver alcance: cobertura con relieve, monte y ciudad) ====================
+function antennaLine(n) {
+  const a = ANT.list[n.num];
+  if (!a) return null;
+  const sens = SENS_DBM, ht = Math.max(a.heightM, 0.5), rxH = 1.5;
+  const maxLoss = a.txDbm + a.gainDbi - a.cableDb + 2 - sens - 10;
+  const horizon = 4120 * (Math.sqrt(ht) + Math.sqrt(rxH));
+  const reach = (loss) => Math.min(10 ** ((loss + 20 * Math.log10(ht) + 20 * Math.log10(rxH)) / 40), 10 ** ((loss - 20 * Math.log10(915) + 27.55) / 20), horizon);
+  return `Antena ${fmtNum(a.gainDbi)} dBi a ${fmtNum(a.heightM)} m · alcance ≈ ${fmtDist(reach(maxLoss - 20))} ciudad, ${fmtDist(reach(maxLoss))} campo`;
+}
+async function startRange(n) {
+  stopRange();
+  MAP.rangeNode = n.num; MAP.coverageMsg = "Calculando con el relieve… (la primera vez baja los mapas de relieve de la zona)"; renderCard();
+  try {
+    const r = await api(`/api/coverage/${n.num}`);
+    if (MAP.rangeNode !== n.num) return;
+    MAP.coverage = L.imageOverlay(r.png, [[r.south, r.west], [r.north, r.east]], { opacity: 1, interactive: false }).addTo(MAP.map);
+    MAP.coverageMsg = `${r.usedCover ? "Con relieve, monte y ciudad" : "Con relieve"}: señal en ${r.coveredPct}% del círculo de ${Math.round(r.radiusM / 1000)} km. Sin pintar = sombra o muy lejos.`;
+    $("medLegend").classList.remove("hidden");
+  } catch (e) { MAP.coverageMsg = "✗ " + e.message; }
+  renderCard();
+}
+function stopRange() {
+  if (MAP.coverage) MAP.coverage.remove();
+  MAP.coverage = null; MAP.rangeNode = null; MAP.coverageMsg = null;
+  $("medLegend").classList.toggle("hidden", !MAP.showMeasured);
+}
+
+// ==================== perfil (PERFIL A → B) ====================
+async function profileDialog(n) {
+  const holder = el("div", "", "Leyendo el relieve…");
+  const m = modal(`Perfil ${S.me?.short || "base"} → ${n.short || n.id}`, holder, [["Cerrar", "primary", null]]);
+  let r;
+  try { r = await api(`/api/profile/${n.num}`); } catch (e) { holder.textContent = "✗ " + e.message; return; }
+  holder.replaceChildren();
+  const tone = r.verdict === "PASA" ? css("--text") : r.verdict === "LIMITE" ? css("--attn") : css("--error");
+  const stats = el("div", "tiles");
+  const t1 = tile("Enlace", r.verdict === "PASA" ? "PASA" : r.verdict === "LIMITE" ? "AL LÍMITE" : "NO PASA"); t1.querySelector(".v").style.color = tone;
+  stats.append(t1, tile("Distancia", fmtDist(r.distanceM)));
+  if (r.marginDb != null) { const t3 = tile("Margen", `${r.marginDb >= 0 ? "+" : ""}${Math.round(r.marginDb)} dB`); t3.querySelector(".v").style.color = tone; stats.append(t3); }
+  holder.append(stats, profileChart(r, tone));
+  const ends = el("div", "ends"); ends.append(el("span", "label", r.aName), el("span", "label", r.bName)); holder.append(ends);
+  const w = r.worst, at = fmtDist(r.xs[w]);
+  const p = (t, cls = "") => holder.append(el("p", "small " + cls, t));
+  if (r.worstRatio >= 0.6) p("Línea de vista despejada: el terreno deja libre la zona de Fresnel.");
+  else if (r.worstRatio >= 0) p(`Hay línea de vista, pero a ${at} el terreno se mete en la zona de Fresnel (despeja ${Math.round(r.worstRatio * 100)} %).`);
+  else p(`A ${at} el terreno tapa la línea de vista por ${Math.round(r.terrain[w] - r.los[w])} m.`);
+  if (r.diffractionDb >= 1) p(`Pérdida extra por el relieve ≈ ${Math.round(r.diffractionDb)} dB (difracción).`);
+  if (r.clutterDb >= 1) p(`Pérdida por monte o ciudad alrededor de las antenas ≈ ${Math.round(r.clutterDb)} dB.`);
+  const end = (name, ground, a, guess) => `${name}: terreno ${Math.round(ground)} m, antena a ${fmtNum(a.heightM)} m${guess ? " (supuesta, de mano)" : ""}`;
+  p(end(r.aName, r.ground[0], r.aAnt, r.aGuess), "dim"); p(end(r.bName, r.ground[r.ground.length - 1], r.bAnt, r.bGuess), "dim");
+  p(`Frecuencia ${r.freqMHz.toFixed(3).replace(".", ",")} MHz`, "dim");
+  p((r.obstacles ? "Estimado con el relieve del SRTM (≈30 m) y el monte y la ciudad de WorldCover (en verde, arriba del terreno). "
+    : "Estimado con el relieve del SRTM (≈30 m), sin monte ni ciudad (no están los datos de la zona). ")
+    + "Un margen de 10 dB o más es lo que da un enlace estable." + (r.aGuess || r.bGuess ? " Con los datos de antena (Antena en la ficha) el cálculo mejora." : ""), "dim");
+  p(r.attribution, "label"); if (r.obstacles) p(r.coverAttribution, "label");
+  m.box.classList.add("wide");
+}
+function profileChart(r, losColor) {
+  const W = 600, H = 190, s = svg(W, H); s.setAttribute("class", "chart"); s.setAttribute("preserveAspectRatio", "none");
+  const n = r.xs.length - 1, top = r.obstacles || r.terrain;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i <= n; i++) { lo = Math.min(lo, r.terrain[i], r.los[i] - r.fresnel[i]); hi = Math.max(hi, top[i], r.los[i] + r.fresnel[i]); }
+  const pad = (hi - lo) * 0.08 + 5; lo -= pad; hi += pad;
+  const x = (i) => (r.xs[i] / Math.max(r.distanceM, 1)) * W, y = (v) => H * (1 - (v - lo) / (hi - lo));
+  for (let k = 1; k <= 3; k++) s.append(shape("line", { x1: 0, y1: (H * k) / 4, x2: W, y2: (H * k) / 4, stroke: css("--line"), "stroke-width": 1 }));
+  const pts = (arr) => arr.map((v, i) => `${x(i)},${y(v)}`).join(" ");
+  s.append(shape("polygon", { points: `0,${H} ${pts(r.terrain)} ${W},${H}`, fill: "#3B4A3A" }));
+  if (r.obstacles) s.append(shape("polygon", { points: `${pts(r.obstacles)} ${r.terrain.map((v, i) => `${x(i)},${y(v)}`).reverse().join(" ")}`, fill: "rgba(46,125,50,.75)" }));
+  s.append(shape("polyline", { points: pts(r.terrain), fill: "none", stroke: "#8DA77F", "stroke-width": 2 }));
+  for (const sign of [-1, 1]) s.append(shape("polyline", { points: r.los.map((v, i) => `${x(i)},${y(v + sign * r.fresnel[i])}`).join(" "), fill: "none", stroke: css("--fixed"), "stroke-opacity": 0.7, "stroke-width": 2, "stroke-dasharray": "8 6" }));
+  s.append(shape("line", { x1: x(0), y1: y(r.terrain[0]), x2: x(0), y2: y(r.los[0]), stroke: css("--text"), "stroke-width": 4 }));
+  s.append(shape("line", { x1: x(n), y1: y(r.terrain[n]), x2: x(n), y2: y(r.los[n]), stroke: css("--text"), "stroke-width": 4 }));
+  s.append(shape("line", { x1: x(0), y1: y(r.los[0]), x2: x(n), y2: y(r.los[n]), stroke: losColor, "stroke-width": 3 }));
+  if (r.worstRatio < 0.6) s.append(shape("circle", { cx: x(r.worst), cy: y(r.terrain[r.worst]), r: 7, fill: css("--attn") }));
+  return s;
+}
+
+// ==================== waypoints: nuevo (clic derecho o mantener apretado en el mapa) ====================
+const WP_ICONS = [0x1F4CD, 0x26FA, 0x1F6A9, 0x26A0, 0x1F4A7, 0x1F697, 0x1F3E0, 0x2B50];
+function waypointDialog(latlng) {
+  const name = inp("text", "", { maxLength: 29, placeholder: "Campamento, punto de encuentro…" });
+  const desc = inp("text", "", { maxLength: 99 });
+  const exp = el("select"); for (const [v, t] of [[0, "No vence"], [24, "1 día"], [72, "3 días"], [168, "1 semana"]]) exp.append(new Option(t, v));
+  let icon = WP_ICONS[0];
+  const icons = el("div", "icons");
+  for (const c of WP_ICONS) { const b = el("button", "ico" + (c === icon ? " on" : ""), String.fromCodePoint(c)); b.type = "button";
+    b.onclick = () => { icon = c; icons.querySelectorAll(".ico").forEach((x) => x.classList.toggle("on", x === b)); }; icons.append(b); }
+  const m = modal("Nuevo waypoint", [el("p", "muted", "Lo ve todo el grupo: va por el canal privado."), field("Nombre", name),
+    field("Descripción (opcional)", desc), field("Ícono", icons), field("Vence", exp)], [
+    ["Cancelar", "", null],
+    ["Mandar", "primary", async () => {
+      try { await api("/api/waypoints", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.value, description: desc.value, lat: latlng.lat, lon: latlng.lng, icon, expireHours: +exp.value }) }); }
+      catch (e) { errLine(m.content, e.message); return false; }
+    }],
+  ]);
+}
+async function deleteWaypoint(w) {
+  modal(`¿Borrar "${w.name || "waypoint"}"?`, el("p", "muted", "Se borra para todo el grupo."), [["Cancelar", "", null],
+    ["Borrar", "warn", async () => { try { await api(`/api/waypoints/${w.id}`, { method: "DELETE" }); } catch (e) { alertNote(e.message); } }]]);
+}
+function alertNote(t) { MAP.note = "✗ " + t; renderCard(); }
+
+// ==================== mensajes rápidos (los del nodo) ====================
+const CANNED = { list: null };
+async function loadCanned() { try { CANNED.list = await api("/api/canned"); } catch { CANNED.list = []; } renderCanned(); }
+function renderCanned() {
+  const row = $("canned"); row.replaceChildren();
+  if (!S.cur) return;
+  for (const q of CANNED.list || []) { const c = el("button", "qchip", q); c.type = "button";
+    c.onclick = () => { $("input").value = q; updateBytes(); $("input").focus(); }; row.append(c); }
+  const ed = el("button", "qchip edit label", CANNED.list?.length ? "Editar" : "+ Mensajes rápidos"); ed.type = "button"; ed.onclick = cannedDialog; row.append(ed);
+}
+function cannedDialog() {
+  const ta = el("textarea"); ta.rows = 8; ta.value = (CANNED.list || []).join("\n");
+  const m = modal("Mensajes rápidos", [el("p", "muted", "Uno por línea. Quedan guardados en la base y aparecen arriba del cuadro para mandarlos con un toque (entre todos, menos de 200 letras)."), ta], [
+    ["Cancelar", "", null],
+    ["Guardar", "primary", async () => {
+      try { CANNED.list = await api("/api/canned", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: ta.value.split("\n") }) }); renderCanned(); }
+      catch (e) { errLine(m.content, e.message); return false; }
+    }],
+  ]);
+}
+
+// ==================== grupo y la base ====================
+const ROLE_TEXT = {
+  CLIENT_BASE: "Base: fija, repite como un router solo lo de sus favoritos (el grupo). Ideal para una base en una casa.",
+  ROUTER: "Router: fijo en alto, repite todo lo que oye para todos. Habla poco de sí mismo.",
+  CLIENT: "Cliente: el normal de un nodo de mano; repite si hace falta.",
+  CLIENT_MUTE: "Mudo: no repite nada de los demás.",
+  ROUTER_LATE: "Router tardío: repite después que los demás, para cubrir huecos.",
+};
+async function renderGroup() {
+  const box = $("groupBody"); box.replaceChildren(el("p", "muted", "Leyendo…"));
+  let g;
+  try { g = await api("/api/group"); } catch (e) { box.replaceChildren(el("p", "err", "✗ " + e.message)); return; }
+  box.replaceChildren();
+  const c1 = el("div", "card");
+  c1.append(el("div", "label", "Grupo"), el("h2", "", g.private ? `Grupo: ${g.name}` : "Esta base no tiene grupo privado"));
+  if (g.private) {
+    c1.append(el("p", "muted", "Mostrale este QR a los demás para que se unan (sirve con CalandriApp o la oficial)."));
+    const qr = el("div", "qr"); c1.append(qr);
+    try { new QRCode(qr, { text: g.url, width: 240, height: 240, colorDark: "#0e1217", colorLight: "#f1f3f5", correctLevel: QRCode.CorrectLevel.M }); } catch { qr.textContent = "No se pudo dibujar el QR."; }
+    const linkRow = el("div", "card-row");
+    const copy = textBtn("Copiar link", async () => { try { await navigator.clipboard.writeText(g.url); copy.textContent = "Copiado ✓"; } catch { copy.textContent = "No se pudo copiar"; } });
+    linkRow.append(copy, textBtn("Cambiar el nombre", () => renameDialog(g)));
+    c1.append(linkRow, el("p", "muted small", "Ojo: el link y el QR llevan la clave del grupo. Pasáselos solo a los del grupo."));
+  } else c1.append(el("p", "muted", "Hoy usa el canal público como principal: lo que mande (incluida su posición) lo puede leer cualquiera."));
+  const acts = el("div", "card-acts");
+  const join = el("button", "btn", "Unirme pegando el link"); join.onclick = joinDialog;
+  const create = el("button", "btn", "Crear grupo nuevo"); create.onclick = createDialog;
+  acts.append(join, create); c1.append(acts);
+  const ch = el("div", "chs");
+  for (const c of g.channels) ch.append(el("div", "label", `${c.index === 0 ? "Principal" : "Secundario"}: ${c.name} · ${c.kind} · ${c.position}`));
+  c1.append(ch);
+  const l = g.lora || {};
+  c1.append(el("div", "label", `Radio: ${l.region} · ${(l.preset || "").replace(/_/g, " ")} · slot ${l.slot} · ${(l.freqMHz || 0).toFixed(3).replace(".", ",")} MHz · ${l.hopLimit} saltos · ${l.txEnabled ? "transmite" : "NO transmite"}`));
+  box.append(c1);
+
+  const c2 = el("div", "card");
+  c2.append(el("div", "label", "La base"), el("h2", "", g.me?.long || "Base"));
+  const ln = inp("text", g.me?.long || "", { maxLength: 39 }), sn = inp("text", g.me?.short || "", { maxLength: 4 });
+  const role = el("select"); for (const r of Object.keys(ROLE_TEXT)) role.append(new Option(r.replace(/_/g, " "), r)); role.value = g.role;
+  const roleHelp = el("p", "muted small", ROLE_TEXT[g.role] || ""); role.onchange = () => (roleHelp.textContent = ROLE_TEXT[role.value] || "");
+  const grid = el("div", "grid"); grid.append(field("Nombre largo", ln), field("Nombre corto (hasta 4)", sn), field("Rol", role));
+  const save = el("button", "btn primary", "Aplicar a la base");
+  save.onclick = async () => {
+    try {
+      if (ln.value !== g.me?.long || sn.value !== g.me?.short) await api("/api/base/owner", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ long: ln.value, short: sn.value }) });
+      if (role.value !== g.role) await api("/api/base/role", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: role.value }) });
+      save.textContent = "Aplicado ✓ (el nodo puede reiniciarse)";
+    } catch (e) { errLine(c2, e.message); }
+  };
+  c2.append(grid, roleHelp, save);
+  box.append(c2);
+}
+function applyGroupDialog(title, text, call) {
+  modal(title, [el("p", "", text), el("p", "muted", "Se reemplazan los canales de la base y su radio. La base puede reiniciarse; la página se reconecta sola.")], [
+    ["Cancelar", "", null],
+    ["Aplicar a la base", "primary", async (close) => { try { await call(); renderGroup(); } catch (e) { alert(e.message); } }],
+  ]);
+}
+function joinDialog() {
+  const url = inp("text", "", { placeholder: "https://meshtastic.org/e/#…" });
+  const m = modal("Unirme con link", [field("Link del grupo", url)], [["Cancelar", "", null], ["Siguiente", "primary", () => {
+    if (!/meshtastic\.org\/e\//i.test(url.value)) { errLine(m.content, "Ese link no es un grupo de Meshtastic."); return false; }
+    applyGroupDialog("Revisá antes de aplicar", "La base se une al grupo del link.", () => api("/api/group/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: url.value }) }));
+  }]]);
+}
+function createDialog() {
+  const name = inp("text", "", { maxLength: 11 });
+  modal("Crear grupo", [field("Nombre (hasta 11)", name), el("p", "muted", "Clave nueva al azar (AES-256), región ANZ, LongFast, slot 20. Los demás se suman con el QR.")], [["Cancelar", "", null], ["Siguiente", "primary", () => {
+    applyGroupDialog("Revisá antes de aplicar", `Grupo nuevo "${name.value}". Los que estaban en el grupo anterior dejan de leerse con esta base hasta que escaneen el QR nuevo.`,
+      () => api("/api/group/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name.value }) }));
+  }]]);
+}
+function renameDialog(g) {
+  const name = inp("text", g.name, { maxLength: 11 });
+  modal("Cambiar el nombre del grupo", [field("Nombre nuevo (hasta 11)", name), el("p", "muted", "Ojo: el nombre es parte de la llave del canal. Después de cambiarlo, los demás tienen que escanear el QR nuevo; hasta entonces no se leen entre ustedes. La clave y la frecuencia no cambian.")],
+    [["Cancelar", "", null], ["Cambiar", "primary", () => applyGroupDialog("Revisá antes de aplicar", `El grupo pasa a llamarse "${name.value}".`,
+      () => api("/api/group/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name.value }) }))]]);
+}
+
+// ==================== usuarios del bot ====================
+async function renderUsers() {
+  const box = $("users"); if (!box) return;
+  let list;
+  try { list = await api("/api/users"); } catch (e) { box.replaceChildren(el("p", "err", "✗ " + e.message)); return; }
+  box.replaceChildren();
+  for (const u of list) {
+    const r = el("div", "urow");
+    r.append(el("span", "u", u.user), el("span", "label", u.role === "admin" ? "administra la base" : "solo el bot"));
+    if (!u.fixed) r.append(textBtn("Borrar", async () => { try { await api(`/api/users/${encodeURIComponent(u.user)}`, { method: "DELETE" }); renderUsers(); } catch (e) { alert(e.message); } }, "dim"));
+    else r.append(el("span", "label", "clave en data/clave.txt"));
+    box.append(r);
+  }
+  const user = inp("text", "", { placeholder: "usuario", autocapitalize: "none" }), pw = inp("password", "", { placeholder: "contraseña (8 o más)" });
+  const role = el("select"); role.append(new Option("Solo el bot", "bot"), new Option("Administra la base", "admin"));
+  const add = el("button", "btn primary", "Agregar");
+  add.onclick = async () => { try { await api("/api/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: user.value, password: pw.value, role: role.value }) }); renderUsers(); } catch (e) { errLine(box, e.message); } };
+  const f = el("div", "uadd"); f.append(user, pw, role, add); box.append(f);
 }
 
 // --- bot ---

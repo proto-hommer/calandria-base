@@ -24,6 +24,7 @@
   <nav class="views">
     <button class="view active" data-view="chat">Mensajes</button>
     <button class="view" data-view="map">Mapa</button>
+    <button class="view" data-view="group">Grupo</button>
     <button class="view" data-view="bot">Bot <span class="botdot" id="botDot"></span></button>
   </nav>
   <div class="stats">
@@ -69,6 +70,7 @@
     <div class="reply hidden" id="replyBar"><span class="bar"></span>
       <div class="body"><div class="label" id="replyWho"></div><div class="r" id="replyText"></div></div>
       <button id="replyCancel" aria-label="No responder">✕</button></div>
+    <div class="canned" id="canned"></div>
     <form class="composer" id="composer">
       <div class="field">
         <textarea id="input" rows="1" placeholder="Mensaje" disabled></textarea>
@@ -94,6 +96,8 @@
     <div class="card-node hidden" id="card"></div>
   </section>
 
+  <section class="botview hidden" id="groupView"><div id="groupBody"></div></section>
+
   <section class="botview hidden" id="botView">
     <div class="card">
       <h2>Bot de IA</h2>
@@ -115,9 +119,16 @@
         "bot" en el nombre, para no armar un bucle.</p>
       <p class="botstatus" id="botStatus"></p>
     </div>
+    <div class="card">
+      <h2>Quién puede usar el bot desde la web</h2>
+      <p class="muted">Los usuarios "solo el bot" entran con su usuario y contraseña y ven únicamente el asistente:
+        no ven el mapa, los mensajes ni los nodos. Desde esta PC no hace falta entrar.</p>
+      <div id="users"></div>
+    </div>
   </section>
 </main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/intro.js"></script>
 </body>
