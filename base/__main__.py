@@ -53,7 +53,32 @@ def main():
         print(f"  clave: {password}   (está en {Path(a.db).parent / 'clave.txt'})")
     data = Path(a.db).parent
     app = create_app(store, radio, bot, Auth(data, password), terrain.Tiles(Path("data") if a.demo else data))
+    on_close(radio.close)
     uvicorn.run(app, host=host, port=a.http, log_level="warning")
+
+
+def on_close(f):
+    """Cerrar la ventana (Windows) o la Terminal (Mac) no pasa por el cierre ordenado de uvicorn: igual hay
+    que avisarle al nodo que nos vamos (ver Radio.close)."""
+    import atexit
+    import signal
+    import sys
+    atexit.register(f)
+    if sys.platform == "win32":
+        import ctypes
+        HANDLER = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_uint)
+
+        def handler(event):
+            if event in (2, 5, 6):  # cerrar la ventana, cerrar sesión, apagar
+                f()
+            return False
+        on_close.keep = HANDLER(handler)  # que no lo junte el recolector de basura
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(on_close.keep, True)
+    else:
+        def hup(_sig, _frm):
+            f()
+            sys.exit(0)
+        signal.signal(signal.SIGHUP, hup)
 
 
 def lan_ips() -> list[str]:

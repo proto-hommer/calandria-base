@@ -85,6 +85,18 @@ class Radio:
     def start(self):
         threading.Thread(target=self._loop, name="radio", daemon=True).start()
 
+    def close(self):
+        """Al cerrar el programa: avisarle al nodo que nos vamos. Si no, el firmware sigue mandando todo
+        por el USB durante 15 minutos (SerialConsole.cpp) y un celular que se conecte por Bluetooth a ese
+        nodo no recibe nada mientras tanto."""
+        iface, self.iface, self.connected = self.iface, None, False
+        if iface is None:
+            return
+        t = threading.Thread(target=iface.close, daemon=True)
+        t.start()
+        t.join(3)
+        log.info("Desconectado del nodo")
+
     def _loop(self):
         while True:
             port = None if self.ble else (self.port or next(iter(findPorts(True)), None))
@@ -626,6 +638,15 @@ class Radio:
         self._run(lambda: grp.apply(node, cs), 40)
         self._verify_channels()
 
+    def _reconnect_and_wait(self, timeout: float) -> bool:
+        """Reconectar ya (el nodo manda toda su config de nuevo) y esperar a que vuelva."""
+        old = self.iface
+        self._lost.set()
+        t = time.time()
+        while time.time() - t < timeout and (self.iface is old or self.iface is None or not self.connected):
+            time.sleep(0.5)
+        return self.connected and self.iface is not old
+
     def _channels_key(self, node) -> list:
         return [(c.index, int(c.role), grp.fingerprint(c.settings) if c.role else "") for c in node.channels or []]
 
@@ -634,15 +655,16 @@ class Radio:
         que se le pidió. Por USB no hay control de flujo: si el nodo estaba ocupado o se reinició, una
         escritura se puede perder sin aviso."""
         want = self._channels_key(self.iface.localNode)
-        time.sleep(2)
-        old = self.iface
-        self._lost.set()
-        t = time.time()
-        while time.time() - t < 60 and (self.iface is old or not self.connected):
-            time.sleep(0.5)
-        if not self.connected:
-            raise RuntimeError("El nodo no volvió a conectarse para confirmar el cambio: revisá el grupo.")
-        got = self._channels_key(self.iface.localNode)
+        got = None
+        # Algunos firmwares (2.7) siguen entregando los canales viejos unos 20 s después de guardar: se
+        # relee hasta que coincidan, durante menos de un minuto.
+        for wait_s in (3, 20):
+            time.sleep(wait_s)
+            if not self._reconnect_and_wait(60):
+                raise RuntimeError("El nodo no volvió a conectarse para confirmar el cambio: revisá el grupo.")
+            got = self._channels_key(self.iface.localNode)
+            if got == want:
+                break
         if got != want:
             log.warning("Canales distintos a lo pedido: %s != %s", got, want)
             raise RuntimeError("El nodo no guardó todos los cambios de canales. Mirá cómo quedó el grupo y "
@@ -681,16 +703,16 @@ class Radio:
             raise ValueError("Rol inválido")
         node = self._need()
 
-        def write():
-            node.beginSettingsTransaction()
-            node.setOwner(long_name=long_name, short_name=short_name)
-            if role:
-                time.sleep(0.5)
-                node.localConfig.device.role = Role.Value(role)
-                node.writeConfig("device")
-            time.sleep(0.5)
-            node.commitSettingsTransaction()
-        self._run(write, 30)
+        self._run(lambda: node.setOwner(long_name=long_name, short_name=short_name))
+        if role:
+            # De a uno: cambiar el nombre puede reiniciar el nodo (2.7), y el rol le tiene que llegar
+            # a un nodo despierto. Se espera a que vuelva antes de mandar el rol.
+            time.sleep(4)
+            if not self._reconnect_and_wait(90):
+                raise RuntimeError("El nombre se guardó, pero el nodo no volvió para cambiarle el rol: probá de nuevo.")
+            node = self.iface.localNode
+            node.localConfig.device.role = Role.Value(role)
+            self._run(lambda: node.writeConfig("device"))
         # La librería no actualiza su copia del nodo propio: que la página lo vea ya.
         u = ((self.iface.nodesByNum or {}).get(self.me) or {}).setdefault("user", {})
         u["longName"], u["shortName"] = long_name, short_name
@@ -736,15 +758,18 @@ class Radio:
         if not parts:
             return
 
-        def write():
-            # En una "transacción": el firmware guarda todo junto y recién ahí se reinicia (si hace falta).
-            # Sin esto, el primer cambio que reinicia el nodo se lleva puestos a los que vienen después.
-            node.beginSettingsTransaction()
-            for part in parts:
-                node.writeConfig(part)
-                time.sleep(0.5)
-            node.commitSettingsTransaction()
-        self._run(write, 30)
+        # De a una parte, y esperando a que el nodo vuelva entre una y otra: la radio (lora) lo reinicia, y
+        # lo que se mande mientras se reinicia se pierde sin aviso.
+        for k, part in enumerate(parts):
+            if k:
+                time.sleep(4)
+                if not self._reconnect_and_wait(90):
+                    raise RuntimeError(f"Se guardó una parte, pero el nodo no volvió para guardar {part}: probá de nuevo.")
+                node = self.iface.localNode
+                src = c
+                c = node.localConfig
+                getattr(c, part).CopyFrom(getattr(src, part))
+            self._run(lambda: node.writeConfig(part))
         self._reconnect_soon(4)  # puede reiniciarse: reconectar y leerlo de nuevo en vez de seguir a ciegas
 
     def reboot(self):

@@ -144,6 +144,10 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
         radio.listeners.append(fanout)
         radio.start()
 
+    @app.on_event("shutdown")
+    def _shutdown():
+        radio.close()
+
     @app.get("/api/state")
     def state():
         return radio.state()

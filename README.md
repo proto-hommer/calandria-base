@@ -3,11 +3,12 @@
 **Un cliente web para el nodo base de una red Meshtastic: lo dejás conectado a una PC y tenés el chat, el
 mapa, los nodos, el grupo y un bot de IA local en el navegador, desde la PC o desde el celular.**
 
-Versión **0.2.2** (alpha) | Windows o Mac | *powered by Meshtastic®*
+Versión **0.2.3** (alpha) | Windows o Mac | *powered by Meshtastic®*
 
 [![Bajar](https://img.shields.io/badge/bajar-ZIP-2ea44f)](https://github.com/proto-hommer/calandria-base/archive/refs/heads/main.zip)
 
 **Enchufás el nodo a la PC (por USB o Bluetooth), hacés doble clic en `iniciar` y abrís la página.**
+El USB es lo más firme; el Bluetooth de la base es **experimental** (ver Opciones).
 
 **¿Nuevo en esto?** Qué es LoRa, una red mesh y Meshtastic, y qué te hace falta, está explicado desde cero en
 [Si recién llegás](https://github.com/proto-hommer/calandriapp#si-recien-llegas), en el repo de CalandriApp.
@@ -178,7 +179,7 @@ como `http://192.168.1.19:8323`) y la clave de **base**. No queda abierta a inte
 | Opción | Qué hace |
 |---|---|
 | `--port COM3` | El puerto USB del nodo. Si no lo ponés, lo busca solo. |
-| `--ble NOMBRE` | El nodo **por Bluetooth** en vez de USB (su nombre o dirección; tiene que estar emparejado). Mientras la PC lo tiene, el celular no se le puede conectar por Bluetooth. |
+| `--ble NOMBRE` | El nodo **por Bluetooth** en vez de USB (su nombre o dirección; tiene que estar emparejado). Mientras la PC lo tiene, el celular no se le puede conectar por Bluetooth. **Experimental:** en Windows la conexión con nodos ESP32 se abre y se cierra sin terminar (mejor USB); en Mac anda, y si se traba, olvidá el nodo en Bluetooth y emparejalo de nuevo. |
 | `--lan` | Abre la página para los aparatos de la misma red (es lo que hace `iniciar`). |
 | `--http 8323` | El puerto de la página. |
 | `--db data/base.db` | Dónde guarda el historial. |
@@ -224,7 +225,7 @@ pasadas a Python con numpy.
 |---|---|---|
 | [**CalandriApp**](https://github.com/proto-hommer/calandriapp) | La app Android. Anda con **cualquier** nodo Meshtastic con Bluetooth. | [![app](https://img.shields.io/github/v/release/proto-hommer/calandriapp?label=&color=2ea44f)](https://github.com/proto-hommer/calandriapp/releases/latest) |
 | [**Calandria MK1 epaper**](https://github.com/proto-hommer/calandria-mk1-epaper) | Un nodo de bolsillo con pantalla e-paper, hecho a mano, y su firmware. | [![mk1](https://img.shields.io/github/v/release/proto-hommer/calandria-mk1-epaper?label=&color=ff7a2f)](https://github.com/proto-hommer/calandria-mk1-epaper/releases/latest) |
-| **Calandria Base** (este repo) | El cliente web para un nodo fijo conectado a una PC, con bot de IA. | 0.2.2 alpha |
+| **Calandria Base** (este repo) | El cliente web para un nodo fijo conectado a una PC, con bot de IA. | 0.2.3 alpha |
 | [**Calandria Flasher**](https://github.com/proto-hommer/calandria-flasher) | Una página web para instalarle el firmware al MK1 por USB. | [abrir](https://proto-hommer.github.io/calandria-flasher/) |
 | [**calandria-datos**](https://github.com/proto-hommer/calandria-datos) | Los datos de monte y ciudad para calcular el alcance. | — |
 
