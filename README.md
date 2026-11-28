@@ -3,7 +3,7 @@
 **Un cliente web para el nodo base de una red Meshtastic: lo dejás conectado a una PC y tenés el chat, el
 mapa, los nodos, el grupo y un bot de IA local en el navegador, desde la PC o desde el celular.**
 
-Versión **0.2** (alpha) | Windows o Mac | *powered by Meshtastic®*
+Versión **0.2.1** (alpha) | Windows o Mac | *powered by Meshtastic®*
 
 [![Bajar](https://img.shields.io/badge/bajar-ZIP-2ea44f)](https://github.com/proto-hommer/calandria-base/archive/refs/heads/main.zip)
 

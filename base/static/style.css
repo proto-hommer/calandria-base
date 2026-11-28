@@ -45,6 +45,8 @@ svg { display: block; flex: none; }
 .node .state.on .dot { background: var(--me); }
 .node .state.on .label { color: var(--me); }
 .node .state .label { color: var(--attn); }
+.bledots { display: inline-flex; margin-left: 4px; }
+.bledots:empty { display: none; }
 .stats { display: flex; gap: 22px; margin-left: auto; }
 .stat { text-align: right; }
 .stat .v { font: 700 18px/22px var(--mono); }
@@ -130,7 +132,9 @@ svg { display: block; flex: none; }
 /* --- mapa --- */
 #map { flex: 1; min-height: 300px; background: var(--bg); }
 :root:not([data-theme="day"]) .leaflet-tile-pane { filter: url(#darkmap); }
-@media (prefers-color-scheme: light) { :root[data-theme="auto"] .leaflet-tile-pane { filter: none; } }
+/* Safari no aplica filter:url() a las teselas (van con transform 3D): ahí una aproximación con filtros CSS. */
+:root.cssdark:not([data-theme="day"]) .leaflet-tile-pane { filter: grayscale(1) invert(1) brightness(.84) sepia(.18) hue-rotate(180deg) saturate(1.6); }
+@media (prefers-color-scheme: light) { :root[data-theme="auto"] .leaflet-tile-pane, :root.cssdark[data-theme="auto"] .leaflet-tile-pane { filter: none; } }
 .maptools { position: absolute; right: 12px; top: 12px; z-index: 500; display: flex; flex-direction: column; gap: 8px; }
 .tool { width: 52px; height: 52px; border-radius: 14px; border: 1px solid var(--control); background: var(--surface);
   font: 500 11px var(--mono); letter-spacing: 1.4px; color: var(--text); }

@@ -69,6 +69,7 @@ class Radio:
         self.me: int | None = None
         self.connected = False
         self.connected_at = 0.0
+        self.ble_rssi = None  # señal del Bluetooth con el nodo (dBm), solo en Mac
         self.listeners: list[Callable[[dict], None]] = []
         self.on_text: list[Callable[[dict], None]] = []  # para el bot: cada mensaje de texto nuevo que llega
         self._lost = threading.Event()
@@ -106,10 +107,13 @@ class Radio:
                 for n in (self.iface.nodes or {}).values():
                     self.store.save_node(node_view(n))
                 self.emit({"type": "state", "state": self.state()})
+                if self.ble:
+                    threading.Thread(target=self._ble_rssi_loop, args=(self.iface,), daemon=True).start()
                 self._lost.wait()
             except Exception as e:  # puerto ocupado, nodo reiniciándose…
                 log.warning("Sin conexión (%s); reintento en 5 s", e)
             self.connected = False
+            self.ble_rssi = None
             self.emit({"type": "state", "state": self.state()})
             try:
                 if self.iface:
@@ -118,6 +122,25 @@ class Radio:
                 pass
             self.iface = None
             time.sleep(5)
+
+    def _ble_rssi_loop(self, iface):
+        """La señal del Bluetooth con el nodo, cada 4 s, para saber hasta dónde se puede alejar.
+        Solo en Mac: CoreBluetooth la da con el enlace abierto; en Windows y Linux no hay cómo."""
+        try:
+            delegate = getattr(getattr(iface.client.bleak_client, "_backend", None), "_delegate", None)
+        except Exception:
+            delegate = None
+        if delegate is None or not hasattr(delegate, "read_rssi"):
+            return
+        while iface is self.iface and self.connected:
+            try:
+                v = int(iface.client.async_await(delegate.read_rssi(), timeout=5))
+            except Exception:
+                v = None
+            if v != self.ble_rssi:
+                self.ble_rssi = v
+                self.emit({"type": "ble", "rssi": v})
+            time.sleep(4)
 
     def _on_lost(self, interface=None):
         if interface is self.iface:
@@ -143,7 +166,7 @@ class Radio:
         if self.iface and self.me is not None:
             n = (self.iface.nodesByNum or {}).get(self.me)
             me = node_view(n) if n else {"num": self.me}
-        return {"connected": self.connected, "me": me, "channels": self.channels()}
+        return {"connected": self.connected, "me": me, "channels": self.channels(), "bleRssi": self.ble_rssi}
 
     def _groups(self) -> list[tuple[int, str]]:
         """(índice, huella) de cada canal privado (grupo) de la base."""

@@ -26,6 +26,8 @@ async function api(path, opts) {
 
 // --- apariencia: Noche (por defecto, como la app), Día o Auto ---
 const THEMES = [["night", "Noche"], ["day", "Día"], ["auto", "Auto"]];
+// Safari (Mac, iPhone): el mapa oscuro va con filtros CSS en vez del SVG (ver style.css).
+if (/^((?!chrome|chromium|crios|android|edg).)*safari/i.test(navigator.userAgent)) document.documentElement.classList.add("cssdark");
 function isDay() {
   const t = document.documentElement.dataset.theme;
   return t === "day" || (t === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
@@ -117,6 +119,21 @@ function glyph(n, size = 30) {
   }
   return s;
 }
+// Puntitos de Bluetooth (5, como la vieja señal del iPhone): qué tan bien llega el enlace con el nodo.
+function bleDots(rssi) {
+  if (rssi == null) return 0;
+  return rssi >= -60 ? 5 : rssi >= -70 ? 4 : rssi >= -78 ? 3 : rssi >= -86 ? 2 : rssi >= -94 ? 1 : 0;
+}
+function dotsSvg(rssi) {
+  const n = bleDots(rssi), ink = css(n <= 1 ? "--attn" : "--text"), s = svg(30, 6);
+  for (let i = 0; i < 5; i++) {
+    const on = i < n;
+    s.append(shape("circle", { cx: 3 + i * 6, cy: 3, r: on ? 3 : 2.4, fill: on ? ink : "none",
+      stroke: on ? "none" : css("--control"), "stroke-width": 1.2 }));
+  }
+  s.append(Object.assign(document.createElementNS(NS, "title"), { textContent: `Bluetooth ${rssi} dBm` }));
+  return s;
+}
 function barsSvg(nBars, ink) {
   const s = svg(15, 11);
   for (let i = 0; i < 3; i++) {
@@ -162,6 +179,7 @@ function renderTop() {
   $("meShort").textContent = S.me?.short || "—";
   $("conn").classList.toggle("on", S.connected);
   $("connText").textContent = S.connected ? "enlazado" : "sin enlace";
+  $("bleDots").replaceChildren(...(S.connected && S.bleRssi != null ? [dotsSvg(S.bleRssi)] : []));
   const group = S.channels.find((c) => c.primary && !c.public);
   $("stGroup").textContent = group?.name || "—";
   const all = [...S.nodes.values()];
@@ -320,6 +338,7 @@ function nodeRow(n) {
   body.append(name, sub);
   li.append(body);
   if (!isMe(n) && !isLost(n)) li.append(barsSvg(bars(n), css("--text")));
+  if (isMe(n) && S.connected && S.bleRssi != null) li.append(dotsSvg(S.bleRssi));
   li.onclick = () => { setView("map"); selectNode(n.num, true); };
   return li;
 }
@@ -1137,7 +1156,7 @@ function renderBot(b) {
 
 // --- estado y tiempo real ---
 function applyState(st) {
-  S.connected = st.connected; S.me = st.me || S.me;
+  S.connected = st.connected; S.me = st.me || S.me; S.bleRssi = st.bleRssi ?? null;
   if (st.channels?.length) S.channels = st.channels;
   renderTop(); updateBytes(); renderConvs();
 }
@@ -1160,6 +1179,7 @@ function connectWs() {
   ws.onmessage = (e) => {
     const ev = JSON.parse(e.data);
     if (ev.type === "state") applyState(ev.state);
+    else if (ev.type === "ble") { S.bleRssi = ev.rssi; renderTop(); scheduleNodes(); }
     else if (ev.type === "message" || ev.type === "status") onMessage(ev.message);
     else if (ev.type === "node") { S.nodes.set(ev.node.num, ev.node); scheduleNodes(); }
     else if (ev.type === "position") {
