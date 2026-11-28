@@ -1055,6 +1055,7 @@ document.querySelectorAll("#botView select").forEach((s) => {
 document.querySelectorAll("#botView input[data-n]").forEach((i) => (i.onchange = () => setBot({ [i.dataset.n]: +i.value })));
 $("botOn").onchange = () => setBot({ enabled: $("botOn").checked });
 $("botModel").onchange = () => setBot({ model: $("botModel").value.trim() });
+$("botOllama").onchange = () => setBot({ ollama: $("botOllama").value.trim().replace(/\/+$/, "") });
 async function setBot(changes) {
   try { renderBot(await api("/api/bot", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) })); }
   catch (e) { $("botStatus").textContent = "✗ " + e.message; $("botStatus").classList.add("err"); }
@@ -1065,6 +1066,7 @@ function renderBot(b) {
   document.querySelectorAll("#botView select").forEach((s) => (s.value = b[s.dataset.k]));
   document.querySelectorAll("#botView input[data-n]").forEach((i) => { if (document.activeElement !== i) i.value = b[i.dataset.n]; });
   if (document.activeElement !== $("botModel")) $("botModel").value = b.model;
+  if (document.activeElement !== $("botOllama")) $("botOllama").value = b.ollama;
   const st = b.status || {};
   const parts = [b.enabled ? "prendido" : "apagado", `${st.answered || 0} respuestas`];
   if (st.last) parts.push(`última ${hhmm(st.last)}`);

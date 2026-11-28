@@ -47,6 +47,24 @@ Enchufá el nodo por USB y arrancalo:
 o con doble clic en `iniciar.bat`, que además la deja abierta para el celular. Después abrí
 **http://localhost:8323**. Al arrancar se ve una intro corta, la misma de CalandriApp (un toque la saltea).
 
+### En una Mac
+
+1. Instalá **Python 3** desde https://www.python.org/downloads/ (el instalador oficial).
+2. Bajá este repo (botón verde **Code → Download ZIP**) y descomprimilo donde quieras.
+3. Si el nodo va por **Bluetooth**: emparejalo antes desde **Ajustes del Sistema → Bluetooth** (PIN 123456 o
+   el de su pantalla) y escribí su nombre (el que muestra la Mac, ej. `MC2B_1a2b`) en un archivo de texto
+   `nodo-bluetooth.txt` dentro de la carpeta. Si va por **USB**, no hace falta nada.
+4. Doble clic en **`iniciar.command`**. La primera vez arma todo y tarda unos minutos.
+   - Si la Mac dice que "no se puede abrir porque es de un desarrollador no identificado": clic derecho →
+     **Abrir** → **Abrir**. Es una sola vez.
+   - Va a pedir permiso de **Bluetooth** para la Terminal (aceptá) y, para que entren otros aparatos,
+     permiso de **conexiones entrantes** (aceptá).
+
+El bot de esa base puede usar el modelo de otra PC: en **Bot → Ollama** se pone su dirección (por ejemplo,
+la de la PC de casa en Tailscale, `http://100.x.y.z:11434`). En esa PC, Ollama tiene que aceptar conexiones
+de afuera (variable `OLLAMA_HOST=0.0.0.0`). También se puede instalar Ollama en la misma Mac: en una con
+chip Apple (M1 o más nueva) y 16 GB, `qwen3:8b` anda bien.
+
 ### Desde el celular, en la WiFi de casa
 
 Con `--lan` (lo que hace `iniciar.bat`) la página también se abre desde el celular u otra PC conectados a

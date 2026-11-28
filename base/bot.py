@@ -139,6 +139,8 @@ class Bot:
         for k, v in changes.items():
             if k not in DEFAULTS:
                 continue
+            if k == "ollama" and not str(v).startswith(("http://", "https://")):
+                raise ValueError("La dirección de Ollama empieza con http://")
             if k in ("dm", "group", "public") and v not in MODES:
                 raise ValueError(f"{k}: modo inválido")
             if isinstance(DEFAULTS[k], bool):
