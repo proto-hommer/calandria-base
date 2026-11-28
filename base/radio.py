@@ -6,7 +6,7 @@ import time
 from typing import Callable
 
 from google.protobuf import json_format
-from meshtastic.protobuf import config_pb2, mesh_pb2, portnums_pb2
+from meshtastic.protobuf import admin_pb2, config_pb2, mesh_pb2, portnums_pb2
 
 from . import group as grp
 
@@ -70,6 +70,7 @@ class Radio:
         self.connected = False
         self.connected_at = 0.0
         self.ble_rssi = None  # señal del Bluetooth con el nodo (dBm), solo en Mac
+        self.last_rx = 0.0  # cuándo llegó lo último del nodo (para el vigilante)
         self.listeners: list[Callable[[dict], None]] = []
         self.on_text: list[Callable[[dict], None]] = []  # para el bot: cada mensaje de texto nuevo que llega
         self._lost = threading.Event()
@@ -99,6 +100,7 @@ class Radio:
                     self.iface = BLEInterface(self.ble)
                 else:
                     self.iface = SerialInterface(port)
+                self._watch(self.iface)
                 info = self.iface.getMyNodeInfo() or {}
                 self.me = info.get("num")
                 self.connected = True
@@ -109,6 +111,7 @@ class Radio:
                 self.emit({"type": "state", "state": self.state()})
                 if self.ble:
                     threading.Thread(target=self._ble_rssi_loop, args=(self.iface,), daemon=True).start()
+                threading.Thread(target=self._watchdog, args=(self.iface,), daemon=True).start()
                 self._lost.wait()
             except Exception as e:  # puerto ocupado, nodo reiniciándose…
                 log.warning("Sin conexión (%s); reintento en 5 s", e)
@@ -122,6 +125,60 @@ class Radio:
                 pass
             self.iface = None
             time.sleep(5)
+
+    def _watch(self, iface):
+        """Anota cuándo llegó lo último del nodo (cualquier cosa, no solo paquetes de la red)."""
+        self.last_rx = time.time()
+        orig = iface._handleFromRadio
+
+        def handle(b):
+            self.last_rx = time.time()
+            return orig(b)
+        iface._handleFromRadio = handle
+
+    def _watchdog(self, iface):
+        """Si el nodo se reinicia sin que se corte el USB (el MK1 y otras placas con USB nativo) o el
+        Bluetooth queda colgado, la conexión sigue "abierta" pero muerta. Si hace
+        30 s que no llega nada, se le pregunta algo que siempre contesta (por el cable, sin usar la radio); sin
+        respuesta en 20 s, se reconecta."""
+        while iface is self.iface and not self._lost.is_set():
+            time.sleep(10)
+            if iface is not self.iface or self._lost.is_set():
+                return
+            if time.time() - self.last_rx < 30:
+                continue
+            asked = time.time()
+
+            def ping():
+                try:
+                    p = admin_pb2.AdminMessage()
+                    p.get_device_metadata_request = True
+                    iface.localNode._sendAdmin(p, wantResponse=True, onResponse=lambda _p: None)
+                except Exception as e:
+                    log.debug("ping: %s", e)
+            threading.Thread(target=ping, daemon=True).start()
+            for _ in range(20):
+                time.sleep(1)
+                if self.last_rx > asked:
+                    break
+            if self.last_rx <= asked and iface is self.iface:
+                log.warning("El nodo no contesta (¿se reinició?): reconecto")
+                self._lost.set()
+                return
+
+    def _reconnect_soon(self, secs: float):
+        """Después de pedirle algo que lo reinicia: no esperar al vigilante, reconectar ya. Desde este
+        momento la base figura desconectada, así nada se manda a un nodo que se está reiniciando."""
+        iface = self.iface
+        self.connected = False
+        self.emit({"type": "state", "state": self.state()})
+
+        def go():
+            time.sleep(secs)
+            if iface is self.iface:
+                log.info("El nodo se está reiniciando: reconecto")
+                self._lost.set()
+        threading.Thread(target=go, daemon=True).start()
 
     def _ble_rssi_loop(self, iface):
         """La señal del Bluetooth con el nodo, cada 4 s, para saber hasta dónde se puede alejar.
@@ -263,7 +320,8 @@ class Radio:
             w = d.get("waypoint") or {}
             if w.get("id"):
                 lat, lon = w.get("latitudeI"), w.get("longitudeI")
-                if lat is None or lon is None:  # sin posición = lo borraron
+                exp = w.get("expire", 0)
+                if lat is None or lon is None or (exp and exp < time.time()):  # sin posición o vencido = lo borraron
                     self.store.delete_waypoint(w["id"])
                 else:
                     self.store.save_waypoint(w["id"], frm, {
@@ -468,8 +526,15 @@ class Radio:
 
     def delete_waypoint(self, wid: int):
         self._need()
-        ch = next((w.get("channel", 0) for w in self.store.waypoints() if w["id"] == wid), 0)
-        self.iface.deleteWaypoint(wid, channelIndex=ch)
+        w = next((w for w in self.store.waypoints() if w["id"] == wid), None)
+        if w:
+            # Como la app oficial y CalandriApp: el mismo waypoint con vencimiento en el pasado (expire = 1).
+            # deleteWaypoint() de la librería lo manda sin posición y con expire = 0, y no todos lo toman.
+            self.iface.sendWaypoint(w.get("name", ""), w.get("description", ""), w.get("icon") or 0x1F4CD, 1,
+                                    waypoint_id=wid, latitude=w["lat"], longitude=w["lon"],
+                                    channelIndex=w.get("channel", 0))
+        else:
+            self.iface.deleteWaypoint(wid)
         self.store.delete_waypoint(wid)
         self.emit({"type": "waypoints", "waypoints": self.store.waypoints()})
 
@@ -517,7 +582,7 @@ class Radio:
         if clash:
             raise ValueError(f"Ese grupo usa otra radio ({clash}): no se puede sumar, solo reemplazar.")
         self._run(lambda: grp.add(node, cs), 40)
-        self.emit({"type": "state", "state": self.state()})
+        self._verify_channels()
 
     def add_new_group(self, name: str):
         name = name.strip()
@@ -525,13 +590,13 @@ class Radio:
             raise ValueError(f"Nombre de 1 a {grp.MAX_NAME} letras")
         node = self._need()
         self._run(lambda: grp.add(node, grp.create(name, node.localConfig.lora)), 40)
-        self.emit({"type": "state", "state": self.state()})
+        self._verify_channels()
 
     def make_primary(self, index: int):
         node = self._need()
         self._run(lambda: grp.swap(node, 0, index), 40)
         self.store.swap_channels(0, index)
-        self.emit({"type": "state", "state": self.state()})
+        self._verify_channels()
 
     def leave_group(self, index: int):
         node = self._need()
@@ -545,7 +610,7 @@ class Radio:
             self.store.swap_channels(0, others[0])
             target = others[0]
         self._run(lambda: grp.disable(node, target), 40)
-        self.emit({"type": "state", "state": self.state()})
+        self._verify_channels()
 
     def send_position_to(self, channel: int):
         """La posición de la base, ahora, a todo un grupo (la automática sale solo por el principal)."""
@@ -559,7 +624,29 @@ class Radio:
     def apply_group(self, cs):
         node = self._need()
         self._run(lambda: grp.apply(node, cs), 40)
-        self.emit({"type": "state", "state": self.state()})
+        self._verify_channels()
+
+    def _channels_key(self, node) -> list:
+        return [(c.index, int(c.role), grp.fingerprint(c.settings) if c.role else "") for c in node.channels or []]
+
+    def _verify_channels(self):
+        """Después de tocar canales: reconectar (el nodo manda todo de nuevo) y confirmar que guardó lo mismo
+        que se le pidió. Por USB no hay control de flujo: si el nodo estaba ocupado o se reinició, una
+        escritura se puede perder sin aviso."""
+        want = self._channels_key(self.iface.localNode)
+        time.sleep(2)
+        old = self.iface
+        self._lost.set()
+        t = time.time()
+        while time.time() - t < 60 and (self.iface is old or not self.connected):
+            time.sleep(0.5)
+        if not self.connected:
+            raise RuntimeError("El nodo no volvió a conectarse para confirmar el cambio: revisá el grupo.")
+        got = self._channels_key(self.iface.localNode)
+        if got != want:
+            log.warning("Canales distintos a lo pedido: %s != %s", got, want)
+            raise RuntimeError("El nodo no guardó todos los cambios de canales. Mirá cómo quedó el grupo y "
+                               "probá de nuevo.")
 
     def join_group(self, url: str):
         cs = grp.from_url(url)
@@ -583,12 +670,31 @@ class Radio:
         cs.settings[index].name = name
         self.apply_group(cs)
 
-    def set_owner(self, long_name: str, short_name: str):
-        node = self._need()
+    def set_owner(self, long_name: str, short_name: str, role: str | None = None):
+        """Nombre (y, si viene, rol) en una sola transacción: el rol reinicia el nodo, y si fueran dos
+        pedidos separados el segundo le llegaría a un nodo que se está reiniciando."""
         long_name, short_name = long_name.strip(), short_name.strip()
         if not long_name or not short_name or len(short_name.encode()) > 4 or len(long_name.encode()) > 39:
             raise ValueError("Nombre largo hasta 39 letras y corto hasta 4")
-        self._run(lambda: node.setOwner(long_name=long_name, short_name=short_name))
+        Role = config_pb2.Config.DeviceConfig.Role
+        if role and role not in ("CLIENT", "CLIENT_MUTE", "CLIENT_BASE", "ROUTER", "ROUTER_LATE", "REPEATER", "TRACKER"):
+            raise ValueError("Rol inválido")
+        node = self._need()
+
+        def write():
+            node.beginSettingsTransaction()
+            node.setOwner(long_name=long_name, short_name=short_name)
+            if role:
+                time.sleep(0.5)
+                node.localConfig.device.role = Role.Value(role)
+                node.writeConfig("device")
+            time.sleep(0.5)
+            node.commitSettingsTransaction()
+        self._run(write, 30)
+        # La librería no actualiza su copia del nodo propio: que la página lo vea ya.
+        u = ((self.iface.nodesByNum or {}).get(self.me) or {}).setdefault("user", {})
+        u["longName"], u["shortName"] = long_name, short_name
+        self._reconnect_soon(4)  # algunos firmwares se reinician al cambiar el nombre
 
     # --- configuración de la base (lo básico: radio, posición, pantalla) ---
     def base_config(self) -> dict:
@@ -626,16 +732,25 @@ class Radio:
             if not (v == 0 or 3600 <= v <= 86400 * 3):
                 raise ValueError("Ficha del nodo: cada 1 h a 72 h")
             c.device.node_info_broadcast_secs, dev_changed = v, True
-        if lora_changed:
-            self._run(lambda: node.writeConfig("lora"))
-        if pos_changed:
-            self._run(lambda: node.writeConfig("position"))
-        if dev_changed:
-            self._run(lambda: node.writeConfig("device"))
+        parts = [n for n, ch in (("lora", lora_changed), ("position", pos_changed), ("device", dev_changed)) if ch]
+        if not parts:
+            return
+
+        def write():
+            # En una "transacción": el firmware guarda todo junto y recién ahí se reinicia (si hace falta).
+            # Sin esto, el primer cambio que reinicia el nodo se lleva puestos a los que vienen después.
+            node.beginSettingsTransaction()
+            for part in parts:
+                node.writeConfig(part)
+                time.sleep(0.5)
+            node.commitSettingsTransaction()
+        self._run(write, 30)
+        self._reconnect_soon(4)  # puede reiniciarse: reconectar y leerlo de nuevo en vez de seguir a ciegas
 
     def reboot(self):
         node = self._need()
         self._run(lambda: node.reboot(5))
+        self._reconnect_soon(8)
 
     def set_role(self, role: str):
         node = self._need()
@@ -644,6 +759,7 @@ class Radio:
             raise ValueError("Rol inválido")
         node.localConfig.device.role = Role.Value(role)
         self._run(lambda: node.writeConfig("device"))
+        self._reconnect_soon(6)  # cambiar el rol reinicia el nodo
 
     # --- enviar ---
 

@@ -1017,9 +1017,11 @@ async function renderGroup() {
   const save = el("button", "btn primary", "Aplicar a la base");
   save.onclick = async () => {
     try {
-      if (ln.value !== g.me?.long || sn.value !== g.me?.short) await api("/api/base/owner", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ long: ln.value, short: sn.value }) });
-      if (role.value !== g.role) await api("/api/base/role", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: role.value }) });
-      save.textContent = "Aplicado ✓ (el nodo puede reiniciarse)";
+      // Nombre y rol juntos, en un solo pedido: el rol reinicia el nodo.
+      if (ln.value !== g.me?.long || sn.value !== g.me?.short || role.value !== g.role)
+        await api("/api/base/owner", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ long: ln.value, short: sn.value, role: role.value !== g.role ? role.value : null }) });
+      save.textContent = "Aplicado ✓ (la base se reconecta en unos segundos)";
     } catch (e) { errLine(c2, e.message); }
   };
   c2.append(grid, roleHelp, save);
@@ -1047,7 +1049,7 @@ async function baseConfigCard() {
     try {
       await api("/api/base/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
         hopLimit: +hop.value, txPower: +pw.value, txEnabled: tx.value === "1", positionSecs: +pos.value, nodeInfoSecs: +ni.value * 3600 }) });
-      save.textContent = "Aplicado ✓";
+      save.textContent = "Aplicado ✓ (la base se reconecta en unos segundos)";
     } catch (e) { errLine(c, e.message); }
   };
   const reboot = el("button", "btn warn", "Reiniciar la base");

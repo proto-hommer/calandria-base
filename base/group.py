@@ -3,6 +3,7 @@ región ANZ, LongFast, slot 20 fijo. Se comparte con el link/QR estándar de Mes
 import base64
 import hashlib
 import secrets
+import time
 
 from meshtastic.protobuf import apponly_pb2, channel_pb2, config_pb2
 
@@ -122,6 +123,7 @@ def apply(node, cs):
         ch.index = i
         node.channels[i] = ch
         node.writeChannel(i)
+        time.sleep(0.3)  # por USB no hay control de flujo: darle tiempo a guardar
     if cs.HasField("lora_config"):
         node.localConfig.lora.CopyFrom(merge_lora(cs.lora_config, node.localConfig.lora))
         node.writeConfig("lora")
@@ -195,6 +197,7 @@ def add(node, cs) -> int:
         ch.role = channel_pb2.Channel.Role.SECONDARY
         ch.settings.CopyFrom(s)
         node.writeChannel(i)
+        time.sleep(0.3)  # por USB no hay control de flujo: darle tiempo a guardar
     return len(new)
 
 
@@ -219,6 +222,7 @@ def swap(node, a: int, b: int):
         ch.role = channel_pb2.Channel.Role.PRIMARY if i == 0 else channel_pb2.Channel.Role.SECONDARY
         ch.settings.CopyFrom(s)
         node.writeChannel(i)
+        time.sleep(0.3)  # por USB no hay control de flujo: darle tiempo a guardar
 
 
 def disable(node, index: int):
@@ -227,3 +231,4 @@ def disable(node, index: int):
     ch.role = channel_pb2.Channel.Role.DISABLED
     ch.settings.Clear()
     node.writeChannel(index)
+    time.sleep(0.3)  # por USB no hay control de flujo: darle tiempo a guardar

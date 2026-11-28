@@ -345,7 +345,7 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
 
     @app.post("/api/base/owner")
     def base_owner(body: dict):
-        act(radio.set_owner, str(body.get("long", "")), str(body.get("short", "")))
+        act(radio.set_owner, str(body.get("long", "")), str(body.get("short", "")), body.get("role") or None)
         return {"ok": True}
 
     @app.get("/api/base/config")
@@ -355,7 +355,7 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     @app.post("/api/base/config")
     def base_config_set(body: dict):
         act(radio.set_base_config, body)
-        return act(radio.base_config)
+        return {"ok": True}  # la base se está reconectando: la config nueva se lee cuando vuelve
 
     @app.post("/api/base/reboot")
     def base_reboot():
