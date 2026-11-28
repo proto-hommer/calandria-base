@@ -10,4 +10,5 @@ fi
 ARGS=(--lan)
 if [ -s nodo-bluetooth.txt ]; then ARGS+=(--ble "$(head -n1 nodo-bluetooth.txt | tr -d '[:space:]')"); fi
 (sleep 4; open http://localhost:8323) &
-.venv/bin/python -m base "${ARGS[@]}" "$@"
+# caffeinate: que la Mac no se duerma mientras la base está abierta (si no, se corta el Bluetooth).
+caffeinate -is .venv/bin/python -m base "${ARGS[@]}" "$@"
