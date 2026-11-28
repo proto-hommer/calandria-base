@@ -50,6 +50,7 @@ class Radio:
         self.iface: SerialInterface | None = None
         self.me: int | None = None
         self.connected = False
+        self.connected_at = 0.0
         self.listeners: list[Callable[[dict], None]] = []
         self.on_text: list[Callable[[dict], None]] = []  # para el bot: cada mensaje de texto nuevo que llega
         self._lost = threading.Event()
@@ -76,6 +77,7 @@ class Radio:
                 info = self.iface.getMyNodeInfo() or {}
                 self.me = info.get("num")
                 self.connected = True
+                self.connected_at = time.time()
                 log.info("Conectado: %s", (info.get("user") or {}).get("longName"))
                 for n in (self.iface.nodes or {}).values():
                     self.store.save_node(node_view(n))

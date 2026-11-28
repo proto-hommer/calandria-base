@@ -76,6 +76,7 @@ function renderConvs() {
 }
 
 async function openConv(conv) {
+  if (S.view !== "chat") setView("chat");
   S.cur = conv; S.reply = null; $("replyBar").classList.add("hidden");
   $("layout").classList.add("open");
   $("chatTitle").textContent = convTitle(conv);
@@ -193,7 +194,8 @@ function switchTab(t) {
   $("pane-nodes").classList.toggle("hidden", t !== "nodes");
 }
 document.querySelectorAll(".tab").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
-$("back").onclick = () => { $("layout").classList.remove("open"); S.cur = null; renderConvs(); };
+$("back").onclick = () => { $("layout").classList.remove("open"); S.cur = null; S.view = "chat"; setViewButtons(); renderConvs(); };
+function setViewButtons() { document.querySelectorAll(".view").forEach((b) => b.classList.toggle("active", b.dataset.view === S.view)); $("chat").classList.remove("hidden"); $("mapView").classList.add("hidden"); $("botView").classList.add("hidden"); }
 
 // --- enviar ---
 function updateBytes() {
@@ -250,11 +252,16 @@ function connectWs() {
     if (ev.type === "state") applyState(ev.state);
     else if (ev.type === "message" || ev.type === "status") onMessage(ev.message);
     else if (ev.type === "node") { S.nodes.set(ev.node.num, ev.node); scheduleNodes(); }
+    else if (ev.type === "position") {
+      const n = S.nodes.get(ev.node);
+      if (n) { n.lat = ev.lat; n.lon = ev.lon; n.lastHeard = Math.max(n.lastHeard || 0, ev.ts); scheduleNodes(); }
+    }
+    else if (ev.type === "bot") renderBot(ev.bot);
   };
   ws.onclose = () => { applyState({ connected: false }); setTimeout(connectWs, 3000); };
 }
 let nodesTimer = null;
-function scheduleNodes() { clearTimeout(nodesTimer); nodesTimer = setTimeout(() => { renderNodes(); renderConvs(); }, 300); }
+function scheduleNodes() { clearTimeout(nodesTimer); nodesTimer = setTimeout(() => { renderNodes(); renderConvs(); renderMap(); }, 300); }
 
 async function init() {
   const [st, nodes, convs] = await Promise.all([api("/api/state"), api("/api/nodes"), api("/api/conversations")]);
@@ -265,3 +272,119 @@ async function init() {
   setInterval(renderNodes, 60000);
 }
 init();
+
+// --- vistas: chat, mapa, bot ---
+S.view = "chat";
+function setView(v) {
+  S.view = v;
+  document.querySelectorAll(".view").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+  $("chat").classList.toggle("hidden", v !== "chat");
+  $("mapView").classList.toggle("hidden", v !== "map");
+  $("botView").classList.toggle("hidden", v !== "bot");
+  if (v !== "chat") $("layout").classList.add("open");
+  else if (!S.cur) $("layout").classList.remove("open");
+  if (v === "map") showMap();
+}
+document.querySelectorAll(".view").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+
+// --- mapa ---
+const M = { map: null, markers: new Map(), track: null, fitted: false };
+const STALE_S = 2 * 3600;
+function isStale(n) { return !n.lastHeard || Date.now() / 1000 - n.lastHeard > STALE_S; }
+
+function showMap() {
+  if (!M.map) {
+    M.map = L.map("map", { zoomControl: true }).setView([-31.4, -64.2], 9);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    }).addTo(M.map);
+  }
+  setTimeout(() => { M.map.invalidateSize(); renderMap(); if (!M.fitted) fitMap(); }, 0);
+}
+
+function popupFor(n) {
+  const d = el("div", "popup");
+  d.append(el("b", "", n.long || n.short || n.id || "?"), el("br"));
+  const bits = [ago(n.lastHeard)];
+  if (n.hops === 0) bits.push("directo" + (n.snr != null ? ` · SNR ${n.snr}` : ""));
+  else if (n.hops != null) bits.push(`${n.hops} salto${n.hops === 1 ? "" : "s"}`);
+  if (n.battery != null) bits.push(n.battery > 100 ? "enchufado" : `batería ${n.battery}%`);
+  if (n.alt != null) bits.push(`${n.alt} m`);
+  d.append(document.createTextNode(bits.join(" · ")));
+  const row = el("div", "row");
+  if (n.num !== S.me?.num) {
+    const b1 = el("button", "", "Mensaje");
+    b1.onclick = () => { setView("chat"); switchTab("chats"); openConv(`dm:${n.num}`); };
+    row.append(b1);
+  }
+  const b2 = el("button", "", "Recorrido 24 h");
+  b2.onclick = () => showTrack(n.num);
+  row.append(b2);
+  d.append(row);
+  return d;
+}
+
+function renderMap() {
+  if (!M.map) return;
+  const showStale = $("showStale").checked;
+  const seen = new Set();
+  for (const n of S.nodes.values()) {
+    if (n.lat == null || n.lon == null) continue;
+    const me = n.num === S.me?.num;
+    if (!me && !showStale && isStale(n)) continue;
+    seen.add(n.num);
+    const cls = "pin" + (me ? " me" : isStale(n) ? " stale" : "");
+    const icon = L.divIcon({ className: "", html: `<div class="${cls}"></div>`, iconSize: null, iconAnchor: [17, 11] });
+    let mk = M.markers.get(n.num);
+    if (!mk) { mk = L.marker([n.lat, n.lon], { icon }).addTo(M.map); M.markers.set(n.num, mk); }
+    else { mk.setLatLng([n.lat, n.lon]); mk.setIcon(icon); }
+    mk.getElement()?.querySelector(".pin")?.replaceChildren(document.createTextNode(n.short || "?"));
+    mk.bindPopup(() => popupFor(S.nodes.get(n.num) || n));
+  }
+  for (const [num, mk] of M.markers) if (!seen.has(num)) { mk.remove(); M.markers.delete(num); }
+}
+
+function fitMap() {
+  const pts = [...M.markers.values()].map((m) => m.getLatLng());
+  if (pts.length) { M.map.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 14 }); M.fitted = true; }
+}
+
+async function showTrack(num) {
+  const pts = await api(`/api/track/${num}?hours=24`);
+  if (M.track) M.track.remove();
+  if (pts.length < 2) { M.map.closePopup(); alertMap("Ese nodo no tiene recorrido guardado en las últimas 24 h."); return; }
+  M.track = L.polyline(pts.map((p) => [p.lat, p.lon]), { color: "#e8661f", weight: 4, opacity: .85 }).addTo(M.map);
+  M.map.fitBounds(M.track.getBounds().pad(0.2));
+  $("trackClear").classList.remove("hidden");
+}
+function alertMap(t) { L.popup().setLatLng(M.map.getCenter()).setContent(el("div", "popup", t)).openOn(M.map); }
+$("trackClear").onclick = () => { if (M.track) M.track.remove(); M.track = null; $("trackClear").classList.add("hidden"); };
+$("showStale").onchange = renderMap;
+$("fitBtn").onclick = fitMap;
+
+// --- bot ---
+const MODES = [["siempre", "Siempre"], ["nombrado", "Si lo nombran"], ["nunca", "Nunca"]];
+document.querySelectorAll("#botView select").forEach((s) => {
+  for (const [v, t] of MODES) s.append(new Option(t, v));
+  s.onchange = () => setBot({ [s.dataset.k]: s.value });
+});
+document.querySelectorAll("#botView input[data-n]").forEach((i) => (i.onchange = () => setBot({ [i.dataset.n]: +i.value })));
+$("botOn").onchange = () => setBot({ enabled: $("botOn").checked });
+$("botModel").onchange = () => setBot({ model: $("botModel").value.trim() });
+
+async function setBot(changes) {
+  try { renderBot(await api("/api/bot", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) })); }
+  catch (e) { $("botStatus").textContent = "⚠ " + e.message; }
+}
+function renderBot(b) {
+  $("botOn").checked = b.enabled;
+  $("botDot").classList.toggle("on", b.enabled);
+  document.querySelectorAll("#botView select").forEach((s) => (s.value = b[s.dataset.k]));
+  document.querySelectorAll("#botView input[data-n]").forEach((i) => { if (document.activeElement !== i) i.value = b[i.dataset.n]; });
+  if (document.activeElement !== $("botModel")) $("botModel").value = b.model;
+  const st = b.status || {};
+  const parts = [b.enabled ? "Prendido" : "Apagado", `${st.answered || 0} respuestas desde que arrancó la base`];
+  if (st.last) parts.push(`la última a las ${hhmm(st.last)}`);
+  $("botStatus").textContent = parts.join(" · ") + (st.error ? ` · ⚠ ${st.error}` : "");
+}
+api("/api/bot").then(renderBot).catch(() => {});

@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .bot import Bot
 from .radio import Radio
 from .store import Store
 
@@ -20,7 +21,7 @@ class SendBody(BaseModel):
     replyId: int | None = None
 
 
-def create_app(store: Store, radio: Radio) -> FastAPI:
+def create_app(store: Store, radio: Radio, bot: Bot) -> FastAPI:
     app = FastAPI(title="Calandria Base", docs_url=None, redoc_url=None)
     clients: set[asyncio.Queue] = set()
     loop: dict = {}
@@ -63,6 +64,17 @@ def create_app(store: Store, radio: Radio) -> FastAPI:
         try:
             return radio.send(body.conv, body.text, body.replyId)
         except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/bot")
+    def bot_get():
+        return bot.view()
+
+    @app.post("/api/bot")
+    def bot_set(changes: dict):
+        try:
+            return bot.update(changes)
+        except (ValueError, TypeError) as e:
             raise HTTPException(400, str(e))
 
     @app.websocket("/ws")

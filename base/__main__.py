@@ -6,6 +6,7 @@ from pathlib import Path
 import uvicorn
 
 from .app import create_app
+from .bot import Bot
 from .radio import Radio
 from .store import Store
 
@@ -23,8 +24,9 @@ def main():
     logging.getLogger("meshtastic").setLevel(logging.WARNING)
     store = Store(Path(a.db))
     radio = Radio(store, a.port)
+    bot = Bot(store, radio, Path(a.db).parent / "bot.json")
     print(f"Calandria Base: http://{'localhost' if a.host == '127.0.0.1' else a.host}:{a.http}")
-    uvicorn.run(create_app(store, radio), host=a.host, port=a.http, log_level="warning")
+    uvicorn.run(create_app(store, radio, bot), host=a.host, port=a.http, log_level="warning")
 
 
 if __name__ == "__main__":

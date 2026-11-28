@@ -1,0 +1,212 @@
+"""Bot de IA local: contesta en la red usando Ollama, con reglas para no saturar el canal."""
+import json
+import logging
+import queue
+import re
+import threading
+import time
+import urllib.request
+from collections import deque
+from pathlib import Path
+
+from .radio import MAX_TEXT_BYTES, Radio
+from .store import Store
+
+log = logging.getLogger("base.bot")
+
+DEFAULTS = {
+    "enabled": False,
+    "model": "qwen3:8b",
+    "ollama": "http://127.0.0.1:11434",
+    # Cuándo contesta en cada lugar: "siempre" | "nombrado" (solo si lo nombran o le responden) | "nunca"
+    "dm": "siempre",
+    "group": "siempre",
+    "public": "nombrado",
+    "triggers": ["bot", "ia:"],       # además del nombre corto y largo de la base
+    "per_sender_s": 20,               # un mensaje por persona cada tantos segundos
+    "per_minute": 6,                  # tope total de respuestas por minuto
+    "public_per_minute": 1,           # tope en el canal público
+    "history": 6,                     # mensajes previos de la conversación que ve el modelo
+}
+
+SYSTEM = (
+    "Sos {name}, un bot que responde mensajes en una red de radio LoRa Meshtastic, en Argentina. "
+    "Cada mensaje tuyo ocupa la radio de toda la zona, así que respondés en español rioplatense, en UNA o DOS "
+    "oraciones cortas, como máximo 180 caracteres, sin listas, sin markdown y sin emojis. "
+    "Si no sabés algo, decilo. No inventes datos de nodos, posiciones ni personas. "
+    "Estás en: {where}. Te escribe: {who}."
+)
+
+
+def cut_bytes(text: str, limit: int = MAX_TEXT_BYTES) -> str:
+    """Recorta a `limit` bytes UTF-8 sin partir una letra; si sobra, corta en la última oración o palabra."""
+    text = re.sub(r"\s+", " ", text.replace("**", "").replace("`", "")).strip()
+    if len(text.encode()) <= limit:
+        return text
+    cut = text.encode()[: limit - 3].decode("utf-8", "ignore")
+    for sep in (". ", "; ", ", ", " "):
+        i = cut.rfind(sep)
+        if i > len(cut) // 2:
+            cut = cut[: i + (1 if sep != " " else 0)]
+            break
+    return cut.rstrip(" ,;") + "…"
+
+
+class Bot:
+    def __init__(self, store: Store, radio: Radio, path: Path):
+        self.store, self.radio, self.path = store, radio, path
+        self.cfg = dict(DEFAULTS)
+        try:
+            self.cfg.update(json.loads(path.read_text("utf-8")))
+        except (OSError, ValueError):
+            pass
+        self.q: queue.Queue = queue.Queue(maxsize=20)
+        self.last_by_sender: dict[int, float] = {}
+        self.sent: deque = deque()          # horas de las respuestas del último minuto
+        self.sent_public: deque = deque()
+        self.status = {"last": None, "error": None, "answered": 0}
+        radio.on_text.append(self._on_text)
+        threading.Thread(target=self._worker, name="bot", daemon=True).start()
+        threading.Thread(target=self._keep_loaded, name="bot-warm", daemon=True).start()
+
+    # --- configuración ---
+
+    def view(self) -> dict:
+        return {**self.cfg, "status": self.status}
+
+    def update(self, changes: dict) -> dict:
+        for k, v in changes.items():
+            if k not in DEFAULTS:
+                continue
+            if k in ("dm", "group", "public") and v not in ("siempre", "nombrado", "nunca"):
+                raise ValueError(f"{k}: modo inválido")
+            if isinstance(DEFAULTS[k], bool):
+                v = bool(v)
+            elif isinstance(DEFAULTS[k], int):
+                v = max(0, int(v))
+            self.cfg[k] = v
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.cfg, ensure_ascii=False, indent=2), "utf-8")
+        self.radio.emit({"type": "bot", "bot": self.view()})
+        return self.view()
+
+    # --- decidir si contesta ---
+
+    def _place(self, m: dict) -> str | None:
+        if m["conv"].startswith("dm:"):
+            return "dm"
+        ch = next((c for c in self.radio.channels() if c["index"] == m["channel"]), None)
+        if ch is None:
+            return None
+        return "public" if ch["public"] else "group"
+
+    def _named(self, m: dict) -> bool:
+        me = self.radio.state().get("me") or {}
+        words = [w.lower() for w in self.cfg["triggers"] + [me.get("short") or "", me.get("long") or ""] if w]
+        text = m["text"].lower()
+        if any(w in text for w in words):
+            return True
+        if m.get("reply_id"):  # le están respondiendo a un mensaje del bot
+            for prev in self.store.recent(m["conv"], 50):
+                if prev["pkt_id"] == m["reply_id"] and prev["origin"] == "bot":
+                    return True
+        return False
+
+    def _looks_like_bot(self, num: int) -> bool:
+        n = next((n for n in self.radio.nodes() if n["num"] == num), None)
+        name = ((n or {}).get("long", "") + " " + (n or {}).get("short", "")).lower()
+        return "bot" in name
+
+    def _on_text(self, m: dict):
+        """Lo llama la radio por cada mensaje nuevo que llega (no los nuestros)."""
+        if not self.cfg["enabled"] or m["dir"] != "in" or m["from_num"] == self.radio.me:
+            return
+        if time.time() - self.radio.connected_at < 30:
+            return  # recién conectados: el nodo nos pasa mensajes viejos que tenía guardados
+        place = self._place(m)
+        mode = self.cfg.get(place) if place else "nunca"
+        if mode == "nunca" or (mode == "nombrado" and not self._named(m)):
+            return
+        if self._looks_like_bot(m["from_num"]):
+            log.info("No le contesto a otro bot (%s)", m["from_num"])
+            return
+        now = time.time()
+        if now - self.last_by_sender.get(m["from_num"], 0) < self.cfg["per_sender_s"]:
+            log.info("Muy seguido de %s: no contesto", m["from_num"])
+            return
+        try:
+            self.q.put_nowait((m, place))
+            self.last_by_sender[m["from_num"]] = now
+        except queue.Full:
+            log.warning("Cola del bot llena: descarto")
+
+    def _room(self, place: str) -> bool:
+        now = time.time()
+        for dq in (self.sent, self.sent_public):
+            while dq and now - dq[0] > 60:
+                dq.popleft()
+        if len(self.sent) >= self.cfg["per_minute"]:
+            return False
+        return place != "public" or len(self.sent_public) < self.cfg["public_per_minute"]
+
+    # --- contestar ---
+
+    def _worker(self):
+        while True:
+            m, place = self.q.get()
+            if not self._room(place):
+                log.info("Tope de respuestas por minuto: no contesto")
+                continue
+            try:
+                answer = cut_bytes(self._ask(m, place))
+                if not answer:
+                    continue
+                self.radio.send(m["conv"], answer, reply_id=m["pkt_id"], origin="bot")
+                self.sent.append(time.time())
+                if place == "public":
+                    self.sent_public.append(time.time())
+                self.status.update(last=time.time(), error=None, answered=self.status["answered"] + 1)
+            except Exception as e:
+                log.warning("Bot: %s", e)
+                self.status["error"] = str(e)
+            self.radio.emit({"type": "bot", "bot": self.view()})
+
+    def _ask(self, m: dict, place: str) -> str:
+        me = self.radio.state().get("me") or {}
+        nodes = {n["num"]: n for n in self.radio.nodes()}
+        who = nodes.get(m["from_num"], {}).get("long") or f"el nodo {m['from_num']:x}"
+        where = {"dm": "un mensaje privado", "group": "el canal privado del grupo",
+                 "public": "el canal público, que lee cualquiera"}[place]
+        msgs = [{"role": "system", "content": SYSTEM.format(name=me.get("long") or "la base", where=where, who=who)}]
+        for prev in self.store.recent(m["conv"], self.cfg["history"] + 1):
+            if prev["id"] == m["id"]:
+                continue
+            if prev["dir"] == "out":
+                msgs.append({"role": "assistant", "content": prev["text"]})
+            else:
+                name = nodes.get(prev["from_num"], {}).get("short") or "?"
+                msgs.append({"role": "user", "content": f"{name}: {prev['text']}" if place != "dm" else prev["text"]})
+        msgs.append({"role": "user", "content": m["text"]})
+        return self._chat(msgs)
+
+    def _chat(self, msgs: list[dict]) -> str:
+        body = json.dumps({"model": self.cfg["model"], "messages": msgs, "stream": False, "think": False,
+                           "keep_alive": -1, "options": {"num_predict": 120, "temperature": 0.6}}).encode()
+        req = urllib.request.Request(self.cfg["ollama"] + "/api/chat", body, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return json.load(r)["message"]["content"].strip()
+
+    def _keep_loaded(self):
+        """Con el bot prendido, deja el modelo cargado en la placa de video para no tardar un minuto."""
+        while True:
+            if self.cfg["enabled"]:
+                try:
+                    body = json.dumps({"model": self.cfg["model"], "keep_alive": -1}).encode()
+                    req = urllib.request.Request(self.cfg["ollama"] + "/api/generate", body,
+                                                 {"Content-Type": "application/json"})
+                    urllib.request.urlopen(req, timeout=180).read()
+                    if self.status["error"] and "Ollama" in self.status["error"]:
+                        self.status["error"] = None
+                except Exception as e:
+                    self.status["error"] = f"Ollama no responde ({e})"
+            time.sleep(120)

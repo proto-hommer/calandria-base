@@ -4,12 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Calandria Base</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header class="top">
   <div class="brand">Calandria <b>Base</b></div>
   <div class="me" id="me">—</div>
+  <nav class="views"><button class="view active" data-view="chat">Chat</button><button class="view" data-view="map">Mapa</button><button class="view" data-view="bot">Bot <span class="botdot" id="botDot"></span></button></nav>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">conectando…</span></div>
 </header>
 
@@ -40,7 +42,37 @@
       <button type="submit" id="sendBtn" disabled>Enviar</button>
     </form>
   </section>
+
+  <section class="mapview hidden" id="mapView">
+    <div id="map"></div>
+    <div class="maptools">
+      <label><input type="checkbox" id="showStale"> Mostrar los que no se oyen hace más de 2 h</label>
+      <button id="fitBtn">Centrar</button>
+      <button class="hidden" id="trackClear">Quitar recorrido</button>
+    </div>
+  </section>
+
+  <section class="botview hidden" id="botView">
+    <div class="card">
+      <h2>Bot de IA</h2>
+      <p class="muted">Contesta solo, con un modelo de IA que corre en esta PC (Ollama). Cada respuesta ocupa la radio
+        de la zona, así que va con topes.</p>
+      <label class="switch"><input type="checkbox" id="botOn"> <span>Bot prendido</span></label>
+      <div class="grid">
+        <label>Mensajes privados<select data-k="dm"></select></label>
+        <label>Canal del grupo<select data-k="group"></select></label>
+        <label>Canal público<select data-k="public"></select></label>
+        <label>Modelo<input id="botModel" type="text"></label>
+        <label>Una respuesta por persona cada (s)<input data-n="per_sender_s" type="number" min="0"></label>
+        <label>Máximo de respuestas por minuto<input data-n="per_minute" type="number" min="1"></label>
+      </div>
+      <p class="muted">"Si lo nombran": cuando el mensaje dice <b>bot</b>, <b>ia:</b>, el nombre de la base, o cuando le
+        responden a un mensaje del bot. Nunca le contesta a nodos con "bot" en el nombre, para no armar un bucle.</p>
+      <p class="botstatus" id="botStatus"></p>
+    </div>
+  </section>
 </main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

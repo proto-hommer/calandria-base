@@ -85,7 +85,40 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .composer button { padding: 9px 16px; border-radius: 10px; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .composer button:disabled { opacity: .45; cursor: default; }
 
+.views { display: flex; gap: 4px; }
+.view { background: none; border: 1px solid transparent; border-radius: 8px; padding: 5px 12px; color: var(--muted); }
+.view.active { color: var(--text); border-color: var(--line); background: var(--bg); }
+.botdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); vertical-align: middle; }
+.botdot.on { background: var(--ok); }
+.mapview, .botview { position: relative; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+#map { flex: 1; min-height: 300px; }
+.maptools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 16px; background: var(--panel);
+  border-top: 1px solid var(--line); font-size: 13px; }
+.maptools label { flex: 1; color: var(--muted); }
+.maptools button, .popup button { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+.pin { display: grid; place-items: center; min-width: 34px; height: 22px; padding: 0 5px; border-radius: 11px;
+  background: var(--accent); color: var(--accent-ink); font: 600 11px system-ui, sans-serif; white-space: nowrap;
+  border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.pin.stale { background: #8a857c; color: #fff; }
+.pin.me { background: #2e9e4f; color: #fff; }
+.popup { font: 13px/1.4 system-ui, sans-serif; color: #1d1b18; }
+.popup b { font-size: 14px; }
+.popup .row { display: flex; gap: 6px; margin-top: 6px; }
+.leaflet-container { background: var(--bg); }
+.botview { overflow-y: auto; padding: 16px; }
+.card { max-width: 640px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+.card h2 { margin: 0 0 6px; font-size: 18px; }
+.muted { color: var(--muted); font-size: 13px; }
+.switch { display: flex; gap: 8px; align-items: center; margin: 12px 0; font-weight: 600; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 8px 0; }
+.grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.grid select, .grid input { padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+.botstatus { font-size: 13px; }
+
 @media (max-width: 760px) {
+  .views .view { padding: 5px 8px; }
+  .mapview, .botview { display: none; }
+  .layout.open .mapview:not(.hidden), .layout.open .botview:not(.hidden) { display: flex; }
   .top { padding: 10px 16px; gap: 10px; }
   .me { display: none; }
   .layout { grid-template-columns: 1fr; }
