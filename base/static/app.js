@@ -152,7 +152,7 @@ function convTitle(conv) {
   if (k === "ch") {
     const c = S.channels.find((c) => c.index === +v);
     if (!c) return `Canal ${v}`;
-    return c.primary && !c.public ? `Grupo: ${c.name}` : `Canal ${c.name}`;
+    return c.group ? `Grupo: ${c.name}` : `Canal ${c.name}`;
   }
   return `DM: ${nodeName(+v)}`;
 }
@@ -206,7 +206,7 @@ async function openConv(conv) {
     $("chatSub").textContent = n ? `${n.short} · oído ${ago(n.lastHeard)}${n.hops != null ? " · " + hopsText(n.hops) : ""}` : "Privado";
   } else {
     const c = S.channels.find((c) => c.index === +v);
-    $("chatSub").textContent = c?.public ? "Canal público: lo lee cualquiera" : "Canal privado del grupo";
+    $("chatSub").textContent = c?.public ? "Canal público: lo lee cualquiera" : c?.group ? "Canal privado del grupo" : "Canal";
   }
   $("input").placeholder = k === "ch" ? "Mensaje al grupo" : "Mensaje";
   updateBytes();
@@ -558,7 +558,16 @@ function selectNode(num, center = false) {
 }
 function closeCard() { MAP.selected = null; MAP.forgetAsk = false; MAP.note = null; renderMap(); }
 
+function groupNames(n) {
+  const gs = S.channels.filter((c) => c.group);
+  if (gs.length < 2 || isMe(n)) return "";
+  const names = (n.groups || []).map((i) => gs.find((c) => c.index === i)?.name).filter(Boolean);
+  return names.length ? " · " + names.join(", ") : "";
+}
 function kindOf(n) {
+  return kindBase(n).replace(/^Grupo/, (m) => m + groupNames(n));
+}
+function kindBase(n) {
   const g = glyphOf(n), lost = !isMe(n) && isLost(n);
   if (g === "ME") return "Este nodo · la base";
   if (isForeign(g)) return repeats(n) ? "Repetidor ajeno" : "Ajeno · no repite";
@@ -877,12 +886,17 @@ function waypointDialog(latlng) {
   const icons = el("div", "icons");
   for (const c of WP_ICONS) { const b = el("button", "ico" + (c === icon ? " on" : ""), String.fromCodePoint(c)); b.type = "button";
     b.onclick = () => { icon = c; icons.querySelectorAll(".ico").forEach((x) => x.classList.toggle("on", x === b)); }; icons.append(b); }
-  const m = modal("Nuevo waypoint", [el("p", "muted", "Lo ve todo el grupo: va por el canal privado."), field("Nombre", name),
-    field("Descripción (opcional)", desc), field("Ícono", icons), field("Vence", exp)], [
+  const groups = S.channels.filter((c) => c.group);
+  const grpSel = el("select"); for (const g of groups) grpSel.append(new Option(g.name, g.index));
+  const parts = [el("p", "muted", groups.length > 1 ? "Lo ve solo el grupo que elijas." : "Lo ve todo el grupo: va por el canal privado."),
+    field("Nombre", name), field("Descripción (opcional)", desc), field("Ícono", icons), field("Vence", exp)];
+  if (groups.length > 1) parts.splice(1, 0, field("Para qué grupo", grpSel));
+  const m = modal("Nuevo waypoint", parts, [
     ["Cancelar", "", null],
     ["Mandar", "primary", async () => {
       try { await api("/api/waypoints", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.value, description: desc.value, lat: latlng.lat, lon: latlng.lng, icon, expireHours: +exp.value }) }); }
+        body: JSON.stringify({ name: name.value, description: desc.value, lat: latlng.lat, lon: latlng.lng, icon, expireHours: +exp.value,
+          channel: groups.length ? +grpSel.value || groups[0].index : 0 }) }); }
       catch (e) { errLine(m.content, e.message); return false; }
     }],
   ]);
@@ -927,21 +941,46 @@ async function renderGroup() {
   let g;
   try { g = await api("/api/group"); } catch (e) { box.replaceChildren(el("p", "err", "✗ " + e.message)); return; }
   box.replaceChildren();
+  const groups = g.groups || [];
   const c1 = el("div", "card");
-  c1.append(el("div", "label", "Grupo"), el("h2", "", g.private ? `Grupo: ${g.name}` : "Esta base no tiene grupo privado"));
-  if (g.private && !g.url) c1.append(el("p", "muted", "El QR para sumarse lo ve quien administra la base."));
-  if (g.private && g.url) {
-    c1.append(el("p", "muted", "Mostrale este QR a los demás para que se unan (sirve con CalandriApp o la oficial)."));
-    const qr = el("div", "qr"); c1.append(qr);
-    try { new QRCode(qr, { text: g.url, width: 240, height: 240, colorDark: "#0e1217", colorLight: "#f1f3f5", correctLevel: QRCode.CorrectLevel.M }); } catch { qr.textContent = "No se pudo dibujar el QR."; }
-    const linkRow = el("div", "card-row");
-    const copy = textBtn("Copiar link", async () => { try { await navigator.clipboard.writeText(g.url); copy.textContent = "Copiado ✓"; } catch { copy.textContent = "No se pudo copiar"; } });
-    linkRow.append(copy, textBtn("Cambiar el nombre", () => renameDialog(g)));
-    c1.append(linkRow, el("p", "muted small", "Ojo: el link y el QR llevan la clave del grupo. Pasáselos solo a los del grupo."));
-  } else c1.append(el("p", "muted", "Hoy usa el canal público como principal: lo que mande (incluida su posición) lo puede leer cualquiera."));
+  c1.append(el("div", "label", groups.length > 1 ? `${groups.length} grupos` : "Grupo"),
+    el("h2", "", groups.length ? (groups.length > 1 ? "Los grupos de la base" : `Grupo: ${groups[0].name}`) : "Esta base no tiene grupo privado"));
+  if (!groups.length) c1.append(el("p", "muted", "Hoy usa el canal público como principal: lo que mande (incluida su posición) lo puede leer cualquiera."));
+  if (groups.length > 1) c1.append(el("p", "muted small", "Cada grupo es un canal privado con su clave: los de un grupo no leen lo del otro. La posición automática sale solo por el principal; a los demás se la mandás con un toque."));
+  for (const gr of groups) {
+    const card = el("div", "gcard");
+    card.append(el("div", "gname", gr.name), el("div", "label", `${gr.primary ? "Principal · recibe la posición automática" : "Canal " + gr.index} · ${gr.members} miembros oídos`));
+    const qr = el("div", "qr hidden");
+    card.append(qr);
+    const row = el("div", "card-row");
+    if (gr.url) {
+      const show = textBtn(groups.length === 1 ? "Ocultar QR" : "Mostrar QR", () => {
+        const hidden = qr.classList.toggle("hidden");
+        show.textContent = hidden ? "Mostrar QR" : "Ocultar QR";
+        if (!hidden && !qr.firstChild) try { new QRCode(qr, { text: gr.url, width: 220, height: 220, colorDark: "#0e1217", colorLight: "#f1f3f5", correctLevel: QRCode.CorrectLevel.M }); } catch { qr.textContent = "No se pudo dibujar el QR."; }
+      });
+      row.append(show);
+      const copy = textBtn("Copiar link", async () => { try { await navigator.clipboard.writeText(gr.url); copy.textContent = "Copiado ✓"; } catch { copy.textContent = "No se pudo copiar"; } });
+      row.append(copy);
+      if (groups.length === 1) { qr.classList.remove("hidden"); try { new QRCode(qr, { text: gr.url, width: 220, height: 220, colorDark: "#0e1217", colorLight: "#f1f3f5", correctLevel: QRCode.CorrectLevel.M }); } catch {} }
+    }
+    if (isAdmin()) {
+      if (groups.length > 1) row.append(textBtn("Mandar la posición de la base", async () => {
+        try { await api(`/api/group/position/${gr.index}`, { method: "POST" }); alertGroup(c1, `Posición mandada a ${gr.name}.`); } catch (e) { errLine(c1, e.message); } }));
+      if (!gr.primary) row.append(textBtn("Hacer principal", () => applyGroupDialog("Hacer principal", `${gr.name} pasa a ser el principal: recibe la posición automática de la base.`,
+        () => api(`/api/group/primary/${gr.index}`, { method: "POST" }))));
+      row.append(textBtn("Cambiar el nombre", () => renameDialog(gr)));
+      row.append(textBtn("Salir", () => applyGroupDialog(`¿Salir de ${gr.name}?`, "La base deja de leer sus mensajes y de ver a sus miembros. Para volver hace falta el QR." + (gr.primary ? " Otro canal pasa a ser el principal." : ""),
+        () => api(`/api/group/leave/${gr.index}`, { method: "POST" })), "warn"));
+    }
+    card.append(row);
+    c1.append(card);
+  }
+  if (groups.length && isAdmin()) c1.append(el("p", "muted small", "Ojo: el link y el QR llevan la clave del grupo. Pasáselos solo a los de ese grupo."));
+  if (!g.groups && g.private && !g.url) c1.append(el("p", "muted", "El QR para sumarse lo ve quien administra la base."));
   const acts = el("div", "card-acts");
-  const join = el("button", "btn", "Unirme pegando el link"); join.onclick = joinDialog;
-  const create = el("button", "btn", "Crear grupo nuevo"); create.onclick = createDialog;
+  const join = el("button", "btn", groups.length ? "Sumarme a otro grupo (link)" : "Unirme pegando el link"); join.onclick = () => joinDialog(groups.length > 0);
+  const create = el("button", "btn", groups.length ? "Crear otro grupo" : "Crear grupo nuevo"); create.onclick = () => createDialog(groups.length > 0);
   acts.append(join, create); if (isAdmin()) c1.append(acts);
   const ch = el("div", "chs");
   for (const c of g.channels) ch.append(el("div", "label", `${c.index === 0 ? "Principal" : "Secundario"}: ${c.name} · ${c.kind} · ${c.position}`));
@@ -1005,25 +1044,47 @@ function applyGroupDialog(title, text, call) {
     ["Aplicar a la base", "primary", async (close) => { try { await call(); renderGroup(); } catch (e) { alert(e.message); } }],
   ]);
 }
-function joinDialog() {
+const postJson = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+function alertGroup(box, t) { box.querySelector(".okline")?.remove(); box.append(el("p", "muted okline", t)); }
+function joinDialog(hasGroups) {
   const url = inp("text", "", { placeholder: "https://meshtastic.org/e/#…" });
-  const m = modal("Unirme con link", [field("Link del grupo", url)], [["Cancelar", "", null], ["Siguiente", "primary", () => {
+  const m = modal(hasGroups ? "Sumarme a otro grupo" : "Unirme con link", [field("Link del grupo", url)], [["Cancelar", "", null], ["Siguiente", "primary", async () => {
     if (!/meshtastic\.org\/e\//i.test(url.value)) { errLine(m.content, "Ese link no es un grupo de Meshtastic."); return false; }
-    applyGroupDialog("Revisá antes de aplicar", "La base se une al grupo del link.", () => api("/api/group/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: url.value }) }));
+    let chk;
+    try { chk = await postJson("/api/group/check", { url: url.value }); } catch (e) { errLine(m.content, e.message); return false; }
+    const lines = chk.channels.map((c) => `${c.index === 0 ? "Principal" : "Secundario"}: ${c.name} · ${c.kind}`).join("\n");
+    const body = [el("pre", "chs", lines)];
+    const buttons = [["Cancelar", "", null]];
+    if (chk.hasGroups && chk.new.length && !chk.clash) {
+      body.push(el("p", "", `Lo podés sumar: la base sigue en sus grupos y además entra a ${chk.new.join(", ")}.`));
+      buttons.push(["Reemplazar todo", "", async () => { try { await postJson("/api/group/join", { url: url.value }); renderGroup(); } catch (e) { alert(e.message); } }]);
+      buttons.push(["Sumar a los grupos", "primary", async () => { try { await postJson("/api/group/add", { url: url.value }); renderGroup(); } catch (e) { alert(e.message); } }]);
+    } else {
+      if (chk.clash) body.push(el("p", "err", `Este grupo usa otra radio (${chk.clash}). Un nodo tiene una sola radio para todos sus grupos: si lo aplicás, reemplaza a los que hay.`));
+      else if (chk.hasGroups && !chk.new.length) body.push(el("p", "muted", "La base ya está en este grupo."));
+      body.push(el("p", "muted", "Se reemplazan los canales de la base y su radio. Puede reiniciarse; la página se reconecta sola."));
+      buttons.push([chk.hasGroups ? "Reemplazar todo" : "Aplicar a la base", "primary", async () => { try { await postJson("/api/group/join", { url: url.value }); renderGroup(); } catch (e) { alert(e.message); } }]);
+    }
+    modal("Revisá antes de aplicar", body, buttons);
   }]]);
 }
-function createDialog() {
+function createDialog(hasGroups) {
   const name = inp("text", "", { maxLength: 11 });
-  modal("Crear grupo", [field("Nombre (hasta 11)", name), el("p", "muted", "Clave nueva al azar (AES-256), región ANZ, LongFast, slot 20. Los demás se suman con el QR.")], [["Cancelar", "", null], ["Siguiente", "primary", () => {
-    applyGroupDialog("Revisá antes de aplicar", `Grupo nuevo "${name.value}". Los que estaban en el grupo anterior dejan de leerse con esta base hasta que escaneen el QR nuevo.`,
-      () => api("/api/group/create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name.value }) }));
+  modal(hasGroups ? "Crear otro grupo" : "Crear grupo", [field("Nombre (hasta 11)", name), el("p", "muted", "Clave nueva al azar (AES-256), región ANZ, LongFast, slot 20. Los demás se suman con el QR.")], [["Cancelar", "", null], ["Siguiente", "primary", () => {
+    if (hasGroups) {
+      modal("Revisá antes de aplicar", [el("p", "", `Grupo nuevo "${name.value}".`), el("p", "muted", "Sumarlo deja a la base también en los grupos que tiene. Reemplazar borra los demás.")], [
+        ["Cancelar", "", null],
+        ["Reemplazar todo", "", async () => { try { await postJson("/api/group/create", { name: name.value }); renderGroup(); } catch (e) { alert(e.message); } }],
+        ["Sumar a los grupos", "primary", async () => { try { await postJson("/api/group/add", { name: name.value }); renderGroup(); } catch (e) { alert(e.message); } }],
+      ]);
+    } else applyGroupDialog("Revisá antes de aplicar", `Grupo nuevo "${name.value}".`, () => postJson("/api/group/create", { name: name.value }));
   }]]);
 }
 function renameDialog(g) {
   const name = inp("text", g.name, { maxLength: 11 });
   modal("Cambiar el nombre del grupo", [field("Nombre nuevo (hasta 11)", name), el("p", "muted", "Ojo: el nombre es parte de la llave del canal. Después de cambiarlo, los demás tienen que escanear el QR nuevo; hasta entonces no se leen entre ustedes. La clave y la frecuencia no cambian.")],
     [["Cancelar", "", null], ["Cambiar", "primary", () => applyGroupDialog("Revisá antes de aplicar", `El grupo pasa a llamarse "${name.value}".`,
-      () => api("/api/group/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name.value }) }))]]);
+      () => postJson("/api/group/rename", { name: name.value, index: g.index ?? 0 }))]]);
 }
 
 // ==================== usuarios del bot ====================

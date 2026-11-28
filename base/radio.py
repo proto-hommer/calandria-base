@@ -134,7 +134,8 @@ class Radio:
                     # La clave nunca sale de acá: solo se mira si es la pública por defecto (1 byte = 0x01).
                     public = c.settings.psk == b"\x01"
                     name = c.settings.name or ("LongFast" if public else f"Canal {c.index}")
-                    out.append({"index": c.index, "name": name, "primary": c.role == 1, "public": public})
+                    out.append({"index": c.index, "name": name, "primary": c.role == 1, "public": public,
+                                "group": grp.is_private(c.settings)})
         return out
 
     def state(self) -> dict:
@@ -144,14 +145,35 @@ class Radio:
             me = node_view(n) if n else {"num": self.me}
         return {"connected": self.connected, "me": me, "channels": self.channels()}
 
+    def _groups(self) -> list[tuple[int, str]]:
+        """(índice, huella) de cada canal privado (grupo) de la base."""
+        if not (self.iface and self.iface.localNode):
+            return []
+        return [(c.index, grp.fingerprint(c.settings)) for c in self.iface.localNode.channels or []
+                if c.role and grp.is_private(c.settings)]
+
+    def _membership(self):
+        """Para marcar a cada nodo: qué grupos tiene (índices) y si es del grupo."""
+        groups = self._groups()
+        gm = self.store.group_members()
+        legacy = self.store.members()  # hasta la 0.1: oídos por el canal 0, sin huella
+        primary_fp = next((fp for i, fp in groups if i == 0), None)
+
+        def mark(n: dict):
+            num = n["num"]
+            idx = [i for i, fp in groups if num in gm.get(fp, ()) or (fp == primary_fp and num in legacy)]
+            n["groups"] = idx
+            n["member"] = bool(idx) or n["favorite"] or num == self.me
+        return mark
+
     def nodes(self) -> list[dict]:
         if self.iface and self.iface.nodes:
             out = [node_view(n) for n in self.iface.nodes.values()]
         else:
             out = self.store.saved_nodes()
-        members = self.store.members()
+        mark = self._membership()
         for n in out:
-            n["member"] = n["num"] in members or n["favorite"] or n["num"] == self.me
+            mark(n)
         return out
 
     # --- eventos ---
@@ -168,7 +190,7 @@ class Radio:
             return
         v = node_view(node)
         self.store.save_node(v)
-        v["member"] = v["num"] in self.store.members() or v["favorite"] or v["num"] == self.me
+        self._membership()(v)
         self.emit({"type": "node", "node": v})
 
     def _on_receive(self, packet=None, interface=None):
@@ -179,8 +201,10 @@ class Radio:
         frm, to = packet.get("from"), packet.get("to", BROADCAST)
         self._measure(packet, frm)
         # Del grupo = favorito en la base (CalandriApp marca así a los del grupo) o se lo oyó hablar a todos por
-        # el canal privado (índice 0): los ajenos no tienen su clave.
-        if d and to == BROADCAST and packet.get("channel", 0) == 0 and frm != self.me and self.store.add_member(frm):
+        # un canal privado: los ajenos no tienen su clave. Cada grupo anota a los suyos.
+        ch = packet.get("channel", 0)
+        fp = next((f for i, f in self._groups() if i == ch), None)
+        if d and to == BROADCAST and fp and frm != self.me and self.store.add_group_member(frm, fp):
             n = (self.iface.nodesByNum or {}).get(frm)
             if n:
                 self._on_node(node=n, interface=self.iface)
@@ -216,7 +240,8 @@ class Radio:
                 else:
                     self.store.save_waypoint(w["id"], frm, {
                         "name": w.get("name", ""), "description": w.get("description", ""),
-                        "lat": lat / 1e7, "lon": lon / 1e7, "icon": w.get("icon", 0), "expire": w.get("expire", 0)})
+                        "lat": lat / 1e7, "lon": lon / 1e7, "icon": w.get("icon", 0), "expire": w.get("expire", 0),
+                        "channel": packet.get("channel", 0)})
                 self.emit({"type": "waypoints", "waypoints": self.store.waypoints()})
         elif port == "ROUTING_APP" and d.get("requestId"):
             r = d.get("routing") or {}
@@ -392,14 +417,15 @@ class Radio:
 
     # --- waypoints ---
 
-    def send_waypoint(self, name: str, description: str, lat: float, lon: float, icon: int, expire_h: float) -> dict:
+    def send_waypoint(self, name: str, description: str, lat: float, lon: float, icon: int, expire_h: float,
+                      channel: int = 0) -> dict:
         self._need()
         name, description = name.strip()[:29], description.strip()[:99]
         if not name:
             raise ValueError("Falta el nombre")
         expire = int(time.time() + expire_h * 3600) if expire_h > 0 else 0
         p = self.iface.sendWaypoint(name, description, icon or 0x1F4CD, expire, latitude=lat, longitude=lon,
-                                    channelIndex=0)
+                                    channelIndex=channel)
         wid = getattr(p.decoded, "waypoint", None)
         w = mesh_pb2.Waypoint()
         try:
@@ -408,13 +434,14 @@ class Radio:
         except Exception:
             wid = p.id
         self.store.save_waypoint(wid, self.me, {"name": name, "description": description, "lat": lat, "lon": lon,
-                                                "icon": icon or 0x1F4CD, "expire": expire})
+                                                "icon": icon or 0x1F4CD, "expire": expire, "channel": channel})
         self.emit({"type": "waypoints", "waypoints": self.store.waypoints()})
         return {"id": wid}
 
     def delete_waypoint(self, wid: int):
         self._need()
-        self.iface.deleteWaypoint(wid, channelIndex=0)
+        ch = next((w.get("channel", 0) for w in self.store.waypoints() if w["id"] == wid), 0)
+        self.iface.deleteWaypoint(wid, channelIndex=ch)
         self.store.delete_waypoint(wid)
         self.emit({"type": "waypoints", "waypoints": self.store.waypoints()})
 
@@ -429,9 +456,77 @@ class Radio:
                 cs.settings.append(c.settings)
         cs.lora_config.CopyFrom(node.localConfig.lora)
         primary = cs.settings[0] if len(cs.settings) else None
+        gm = self.store.group_members()
+        groups = []
+        for c in node.channels or []:
+            if c.role and grp.is_private(c.settings):
+                fp = grp.fingerprint(c.settings)
+                legacy = self.store.members() if c.index == 0 else set()  # anotados antes de la 0.2
+                groups.append({"index": c.index, "name": c.settings.name, "primary": c.index == 0,
+                               "members": len((gm.get(fp, set()) | legacy) - {self.me}),
+                               "url": grp.to_url(grp.single_group_set(node, c.index))})
         return {"name": primary.name if primary else "", "private": bool(primary and grp.is_private(primary)),
                 "url": grp.to_url(cs), "channels": grp.describe(cs), "lora": self.lora(), "role": self.role(),
-                "me": self.state().get("me")}
+                "groups": groups, "me": self.state().get("me")}
+
+    def check_group(self, url: str) -> dict:
+        """Antes de aplicar un link: si se puede sumar a los grupos que hay, o solo reemplazar."""
+        cs = grp.from_url(url)
+        if cs is None:
+            raise ValueError("Ese link no es un grupo de Meshtastic.")
+        node = self._need()
+        have = {fp for _, fp in self._groups()}
+        new = [s.name for s in cs.settings if grp.is_private(s) and grp.fingerprint(s) not in have]
+        return {"channels": grp.describe(cs), "new": new, "hasGroups": bool(have),
+                "clash": grp.radio_clash(cs, node.localConfig.lora)}
+
+    def add_group(self, url: str):
+        cs = grp.from_url(url)
+        if cs is None:
+            raise ValueError("Ese link no es un grupo de Meshtastic.")
+        node = self._need()
+        clash = grp.radio_clash(cs, node.localConfig.lora)
+        if clash:
+            raise ValueError(f"Ese grupo usa otra radio ({clash}): no se puede sumar, solo reemplazar.")
+        self._run(lambda: grp.add(node, cs), 40)
+        self.emit({"type": "state", "state": self.state()})
+
+    def add_new_group(self, name: str):
+        name = name.strip()
+        if not name or len(name.encode()) > grp.MAX_NAME:
+            raise ValueError(f"Nombre de 1 a {grp.MAX_NAME} letras")
+        node = self._need()
+        self._run(lambda: grp.add(node, grp.create(name, node.localConfig.lora)), 40)
+        self.emit({"type": "state", "state": self.state()})
+
+    def make_primary(self, index: int):
+        node = self._need()
+        self._run(lambda: grp.swap(node, 0, index), 40)
+        self.store.swap_channels(0, index)
+        self.emit({"type": "state", "state": self.state()})
+
+    def leave_group(self, index: int):
+        node = self._need()
+        target = index
+        if index == 0:
+            others = [i for i, _ in self._groups() if i != 0] or \
+                [c.index for c in node.channels if c.role and c.index != 0]
+            if not others:
+                raise ValueError("Es el único canal: creá o sumá otro antes de salir")
+            self._run(lambda: grp.swap(node, 0, others[0]), 40)
+            self.store.swap_channels(0, others[0])
+            target = others[0]
+        self._run(lambda: grp.disable(node, target), 40)
+        self.emit({"type": "state", "state": self.state()})
+
+    def send_position_to(self, channel: int):
+        """La posición de la base, ahora, a todo un grupo (la automática sale solo por el principal)."""
+        self._need()
+        me = (self.iface.nodesByNum or {}).get(self.me) or {}
+        p = me.get("position") or {}
+        if p.get("latitude") is None:
+            raise ValueError("La base no tiene posición")
+        self.iface.sendPosition(p["latitude"], p["longitude"], p.get("altitude") or 0, channelIndex=channel)
 
     def apply_group(self, cs):
         node = self._need()
@@ -450,12 +545,14 @@ class Radio:
             raise ValueError(f"Nombre de 1 a {grp.MAX_NAME} letras")
         self.apply_group(grp.create(name, self._need().localConfig.lora))
 
-    def rename_group(self, name: str):
+    def rename_group(self, name: str, index: int = 0):
         name = name.strip()
         if not name or len(name.encode()) > grp.MAX_NAME:
             raise ValueError(f"Nombre de 1 a {grp.MAX_NAME} letras")
         cs = grp.from_url(self.group()["url"])
-        cs.settings[0].name = name
+        if index >= len(cs.settings) or not grp.is_private(cs.settings[index]):
+            raise ValueError("Ese canal no es un grupo")
+        cs.settings[index].name = name
         self.apply_group(cs)
 
     def set_owner(self, long_name: str, short_name: str):

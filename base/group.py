@@ -143,3 +143,87 @@ def describe(cs) -> list[dict]:
             "position": "no manda posición" if pp == 0 else "posición exacta" if pp >= 32 else f"posición aprox. ({pp} bits)",
         })
     return out
+
+
+def public_settings():
+    s = channel_pb2.ChannelSettings()
+    s.name = ""
+    s.psk = DEFAULT_PSK
+    s.module_settings.position_precision = 0
+    return s
+
+
+def single_group_set(node, index: int):
+    """El QR de UN grupo: su canal privado + el público + la radio."""
+    ch = node.channels[index]
+    cs = apponly_pb2.ChannelSet()
+    cs.settings.append(ch.settings)
+    pub = next((c.settings for c in node.channels if c.role and not is_private(c.settings)), None)
+    cs.settings.append(pub or public_settings())
+    cs.lora_config.CopyFrom(node.localConfig.lora)
+    return cs
+
+
+def radio_clash(cs, current) -> str | None:
+    """Un nodo tiene una sola radio: el grupo tiene que usar la misma región, modo y slot."""
+    if not cs.HasField("lora_config"):
+        return None
+    g = cs.lora_config
+    diff = []
+    if g.region != current.region:
+        diff.append(f"región {LoRa.RegionCode.Name(g.region)} (esta base: {LoRa.RegionCode.Name(current.region)})")
+    if g.modem_preset != current.modem_preset or g.use_preset != current.use_preset:
+        diff.append(f"modo {LoRa.ModemPreset.Name(g.modem_preset)} (esta base: {LoRa.ModemPreset.Name(current.modem_preset)})")
+    if g.channel_num and current.channel_num and g.channel_num != current.channel_num:
+        diff.append(f"slot {g.channel_num} (esta base: {current.channel_num})")
+    return ", ".join(diff) or None
+
+
+def add(node, cs) -> int:
+    """Suma los grupos privados de cs como secundarios, sin tocar los demás ni la radio."""
+    have = {fingerprint(c.settings) for c in node.channels if c.role and is_private(c.settings)}
+    new = [s for s in cs.settings if is_private(s) and fingerprint(s) not in have]
+    if not new:
+        raise ValueError("Ya está en ese grupo")
+    free = [i for i in range(1, 8) if i >= len(node.channels) or not node.channels[i].role]
+    if len(free) < len(new):
+        raise ValueError("No quedan canales libres (un nodo tiene 8)")
+    node.ensureSessionKey()
+    for s, i in zip(new, free):
+        ch = node.channels[i]
+        ch.index = i
+        ch.role = channel_pb2.Channel.Role.SECONDARY
+        ch.settings.CopyFrom(s)
+        node.writeChannel(i)
+    return len(new)
+
+
+def swap(node, a: int, b: int):
+    """Intercambia dos canales (para elegir cuál es el principal, el que recibe la posición automática)."""
+    if a == b:
+        return
+    node.ensureSessionKey()
+    lora = node.localConfig.lora
+    if lora.channel_num == 0 and 0 in (a, b):  # el slot sale del nombre del principal: dejarlo fijo
+        preset = LoRa.ModemPreset.Name(lora.modem_preset)
+        band, bw = BANDS.get(LoRa.RegionCode.Name(lora.region)), BW_KHZ.get(preset)
+        if band and bw:
+            lora.channel_num = slot_for(node.channels[0].settings.name or preset_name(preset), int((band[1] - band[0]) / (bw / 1000)))
+            node.writeConfig("lora")
+    sa, sb = channel_pb2.ChannelSettings(), channel_pb2.ChannelSettings()
+    sa.CopyFrom(node.channels[a].settings)
+    sb.CopyFrom(node.channels[b].settings)
+    for i, s in ((a, sb), (b, sa)):
+        ch = node.channels[i]
+        ch.index = i
+        ch.role = channel_pb2.Channel.Role.PRIMARY if i == 0 else channel_pb2.Channel.Role.SECONDARY
+        ch.settings.CopyFrom(s)
+        node.writeChannel(i)
+
+
+def disable(node, index: int):
+    node.ensureSessionKey()
+    ch = node.channels[index]
+    ch.role = channel_pb2.Channel.Role.DISABLED
+    ch.settings.Clear()
+    node.writeChannel(index)

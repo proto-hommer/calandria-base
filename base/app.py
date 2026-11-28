@@ -278,7 +278,7 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
         try:
             return radio.send_waypoint(str(body.get("name", "")), str(body.get("description", "")),
                                        float(body["lat"]), float(body["lon"]), int(body.get("icon") or 0),
-                                       float(body.get("expireHours") or 0))
+                                       float(body.get("expireHours") or 0), int(body.get("channel") or 0))
         except (KeyError, TypeError) as e:
             raise HTTPException(400, f"Faltan datos ({e})")
         except (ValueError, RuntimeError) as e:
@@ -294,6 +294,8 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
         g = act(radio.group)
         if request.state.who[1] != "admin":
             g.pop("url", None)  # el link y el QR llevan la clave del grupo
+            for x in g.get("groups", []):
+                x.pop("url", None)
         return g
 
     @app.post("/api/group/join")
@@ -308,8 +310,35 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
 
     @app.post("/api/group/rename")
     def group_rename(body: dict):
-        act(radio.rename_group, str(body.get("name", "")))
+        act(radio.rename_group, str(body.get("name", "")), int(body.get("index") or 0))
         return act(radio.group)
+
+    @app.post("/api/group/check")
+    def group_check(body: dict):
+        return act(radio.check_group, str(body.get("url", "")))
+
+    @app.post("/api/group/add")
+    def group_add(body: dict):
+        if body.get("url"):
+            act(radio.add_group, str(body["url"]))
+        else:
+            act(radio.add_new_group, str(body.get("name", "")))
+        return act(radio.group)
+
+    @app.post("/api/group/primary/{index}")
+    def group_primary(index: int):
+        act(radio.make_primary, index)
+        return act(radio.group)
+
+    @app.post("/api/group/leave/{index}")
+    def group_leave(index: int):
+        act(radio.leave_group, index)
+        return act(radio.group)
+
+    @app.post("/api/group/position/{index}")
+    def group_position(index: int):
+        act(radio.send_position_to, index)
+        return {"ok": True}
 
     @app.post("/api/base/owner")
     def base_owner(body: dict):

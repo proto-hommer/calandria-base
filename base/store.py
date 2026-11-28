@@ -60,6 +60,13 @@ CREATE TABLE IF NOT EXISTS antennas (
     data  TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS group_members (
+    num   INTEGER NOT NULL,          -- oído por el canal privado de ese grupo
+    fp    TEXT NOT NULL,             -- huella del grupo (nombre + clave), ver group.fingerprint
+    since REAL NOT NULL,
+    PRIMARY KEY (num, fp)
+);
+
 CREATE TABLE IF NOT EXISTS members (
     num   INTEGER PRIMARY KEY,       -- nodos oídos en el canal privado del grupo (índice 0)
     since REAL NOT NULL
@@ -232,6 +239,28 @@ class Store:
             cur = self.db.execute("INSERT OR IGNORE INTO members VALUES (?, ?)", (num, time.time()))
             self.db.commit()
         return cur.rowcount > 0
+
+    def add_group_member(self, num: int, fp: str) -> bool:
+        with self.lock:
+            cur = self.db.execute("INSERT OR IGNORE INTO group_members VALUES (?, ?, ?)", (num, fp, time.time()))
+            self.db.commit()
+        return cur.rowcount > 0
+
+    def group_members(self) -> dict[str, set[int]]:
+        with self.lock:
+            rows = self.db.execute("SELECT num, fp FROM group_members").fetchall()
+        out: dict[str, set[int]] = {}
+        for r in rows:
+            out.setdefault(r["fp"], set()).add(r["num"])
+        return out
+
+    def swap_channels(self, a: int, b: int):
+        """Los mensajes de cada canal siguen a su grupo cuando cambian de lugar."""
+        with self.lock:
+            self.db.execute("UPDATE messages SET conv = 'tmp-swap', channel = ? WHERE conv = ?", (b, f"ch:{a}"))
+            self.db.execute("UPDATE messages SET conv = ?, channel = ? WHERE conv = ?", (f"ch:{a}", a, f"ch:{b}"))
+            self.db.execute("UPDATE messages SET conv = ? WHERE conv = 'tmp-swap'", (f"ch:{b}",))
+            self.db.commit()
 
     def members(self) -> set[int]:
         with self.lock:
