@@ -83,11 +83,15 @@
   <section class="mapview hidden" id="mapView">
     <div id="map"></div>
     <div class="maptools">
-      <button class="tool" id="allBtn" title="Mostrar también los que no se oyen hace rato">Todo</button>
-      <button class="tool" id="fitBtn" title="Centrar en los nodos">Ver</button>
-      <button class="tool hidden" id="trackClear" title="Quitar el recorrido">Rec ✕</button>
+      <button class="tool" id="todoBtn" title="Ver todos los nodos del mapa">TODO</button>
+      <button class="tool" id="rasBtn" title="Rastros de las últimas 24 h">RAS</button>
+      <button class="tool hidden" id="medBtn" title="Lo medido de verdad: paquetes que llegaron directo, desde donde estaba el otro">MED</button>
+      <button class="tool on" id="repBtn" title="Repetidores y otros ajenos">REP</button>
+      <button class="tool hidden" id="trackClear" title="Quitar el recorrido">REC ✕</button>
     </div>
     <div class="legend" id="legend"></div>
+    <div class="medlegend hidden" id="medLegend"></div>
+    <div class="card-node hidden" id="card"></div>
   </section>
 
   <section class="botview hidden" id="botView">

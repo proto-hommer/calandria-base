@@ -37,6 +37,24 @@ CREATE TABLE IF NOT EXISTS positions (
     PRIMARY KEY (node, ts)
 );
 
+CREATE TABLE IF NOT EXISTS measurements (
+    ts    REAL NOT NULL,             -- un paquete que llegó DIRECTO, con la posición de quien lo mandó
+    node  INTEGER NOT NULL,
+    lat   REAL NOT NULL,
+    lon   REAL NOT NULL,
+    dist  REAL NOT NULL,             -- metros hasta la base
+    rssi  INTEGER NOT NULL,
+    snr   REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS measurements_node ON measurements(node, ts);
+
+CREATE TABLE IF NOT EXISTS waypoints (
+    id      INTEGER PRIMARY KEY,     -- el id del waypoint en Meshtastic
+    node    INTEGER NOT NULL,        -- quién lo mandó
+    ts      REAL NOT NULL,
+    data    TEXT NOT NULL            -- name, description, lat, lon, icon, expire
+);
+
 CREATE TABLE IF NOT EXISTS members (
     num   INTEGER PRIMARY KEY,       -- nodos oídos en el canal privado del grupo (índice 0)
     since REAL NOT NULL
@@ -139,6 +157,57 @@ class Store:
                 "SELECT ts, lat, lon, alt FROM positions WHERE node = ? AND ts >= ? ORDER BY ts", (node, since)
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def add_measurement(self, node: int, lat: float, lon: float, dist: float, rssi: int, snr: float) -> dict | None:
+        """Una por nodo cada 20 s y por lugar (~100 m): mil paquetes desde el mismo lugar son una medición."""
+        now = time.time()
+        with self.lock:
+            last = self.db.execute(
+                "SELECT ts, lat, lon FROM measurements WHERE node = ? ORDER BY ts DESC LIMIT 1", (node,)
+            ).fetchone()
+            if last and (now - last["ts"] < 20 or (abs(last["lat"] - lat) < 0.0009 and abs(last["lon"] - lon) < 0.0011
+                                                    and now - last["ts"] < 600)):
+                return None
+            self.db.execute("INSERT INTO measurements VALUES (?,?,?,?,?,?,?)", (now, node, lat, lon, dist, rssi, snr))
+            self.db.commit()
+        return {"ts": now, "node": node, "lat": lat, "lon": lon, "dist": dist, "rssi": rssi, "snr": snr}
+
+    def measurements(self, since: float) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM measurements WHERE ts >= ? ORDER BY ts", (since,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def tracks(self, since: float) -> dict[int, list]:
+        with self.lock:
+            rows = self.db.execute("SELECT node, lat, lon FROM positions WHERE ts >= ? ORDER BY ts", (since,)).fetchall()
+        out: dict[int, list] = {}
+        for r in rows:
+            out.setdefault(r["node"], []).append([r["lat"], r["lon"]])
+        return out
+
+    def save_waypoint(self, wid: int, node: int, data: dict):
+        with self.lock:
+            self.db.execute(
+                "INSERT INTO waypoints VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET node = excluded.node, "
+                "ts = excluded.ts, data = excluded.data", (wid, node, time.time(), json.dumps(data)))
+            self.db.commit()
+
+    def delete_waypoint(self, wid: int):
+        with self.lock:
+            self.db.execute("DELETE FROM waypoints WHERE id = ?", (wid,))
+            self.db.commit()
+
+    def waypoints(self) -> list[dict]:
+        now = time.time()
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM waypoints").fetchall()
+        out = []
+        for r in rows:
+            d = json.loads(r["data"])
+            if d.get("expire") and d["expire"] < now:
+                continue
+            out.append({"id": r["id"], "node": r["node"], "ts": r["ts"], **d})
+        return out
 
     def add_member(self, num: int) -> bool:
         with self.lock:

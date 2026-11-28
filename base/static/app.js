@@ -319,7 +319,7 @@ function nodeRow(n) {
   body.append(name, sub);
   li.append(body);
   if (!isMe(n) && !isLost(n)) li.append(barsSvg(bars(n), css("--text")));
-  li.onclick = () => (isMe(n) ? null : openConv(`dm:${n.num}`));
+  li.onclick = () => { setView("map"); selectNode(n.num, true); };
   return li;
 }
 function renderNodes() {
@@ -358,7 +358,7 @@ function setView(v) {
   $("botView").classList.toggle("hidden", v !== "bot");
   if (v !== "chat") $("layout").classList.add("open");
   else if (!S.cur) $("layout").classList.remove("open");
-  if (v === "map") showMap();
+  if (v === "map") showMap(); else renderCard();
 }
 document.querySelectorAll(".view").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 $("back").onclick = () => { $("layout").classList.remove("open"); S.cur = null; setView("chat"); renderConvs(); };
@@ -389,21 +389,52 @@ $("composer").onsubmit = async (e) => {
   updateBytes();
 };
 
-// --- mapa ---
-const MAP = { map: null, markers: new Map(), track: null, fitted: false, all: false };
+// --- mapa (MapScreen.kt): ficha del nodo abajo, herramientas TODO / RAS / MED / REP a la derecha ---
+const MAP = { map: null, markers: new Map(), wps: new Map(), track: null, tracks: [], meas: [], measLayer: null,
+  fitted: false, showOthers: true, showTracks: false, showMeasured: false, measurements: [], waypoints: [],
+  selected: null, collapsed: false, more: false, forgetAsk: false, note: null, hiddenUntil: new Map() };
+const HIDE_MS = 60_000;
+const SENS_DBM = -131.5;   // LongFast (Range.sensitivityDbm): SF11, 250 kHz, 6 dB de ruido
+const FULL_SCALE_DB = 40;  // Coverage.FULL_SCALE_DB
+const CMR = [[0, .15, .30, .60, 1, .90, .90, .90, 1], [0, .15, .15, .20, .25, .50, .75, .90, 1], [0, .50, .75, .50, .15, 0, .10, .50, 1]];
+function cmr(t) {
+  const x = Math.min(1, Math.max(0, t)) * 8, i = Math.min(7, Math.floor(x)), f = x - i;
+  const ch = (a) => Math.round((a[i] + (a[i + 1] - a[i]) * f) * 255);
+  return `rgb(${ch(CMR[0])},${ch(CMR[1])},${ch(CMR[2])})`;
+}
+const signalDbm = (m) => (m.snr < 0 ? m.rssi + m.snr : m.rssi);
+const measColor = (m) => cmr(0.16 + 0.76 * Math.min(1, Math.max(0, (signalDbm(m) - SENS_DBM) / FULL_SCALE_DB)));
+
+function basePos() { const b = S.nodes.get(S.me?.num); return b && b.lat != null ? b : null; }
+function distBearing(n) {
+  const b = basePos();
+  if (!b || n.lat == null || isMe(n)) return null;
+  const R = 6371000, toR = Math.PI / 180, p1 = b.lat * toR, p2 = n.lat * toR, dl = (n.lon - b.lon) * toR;
+  const a = Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  const d = 2 * R * Math.asin(Math.sqrt(a));
+  const brg = (Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) / toR + 360) % 360;
+  const card = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"][Math.round(brg / 45) % 8];
+  return `${d < 1000 ? Math.round(d) + " m" : (d / 1000).toFixed(d < 10000 ? 1 : 0).replace(".", ",") + " km"} ${card}`;
+}
+
 function showMap() {
   if (!MAP.map) {
     MAP.map = L.map("map", { zoomControl: true, attributionControl: true }).setView([-31.4, -64.2], 9);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(MAP.map);
+    MAP.map.on("click", () => { if (MAP.selected != null) closeCard(); });
     renderLegend();
+    api("/api/waypoints").then((w) => { MAP.waypoints = w; renderWaypoints(); }).catch(() => {});
+    api("/api/measurements").then((m) => { MAP.measurements = m; updateTools(); }).catch(() => {});
   }
   setTimeout(() => { MAP.map.invalidateSize(); renderMap(); if (!MAP.fitted) fitMap(); }, 0);
 }
+
 function chipFor(n) {
   const g = glyphOf(n);
-  const wrap = el("div", "chip" + (isForeign(g) ? " foreign" : "") + (g === "LOST" ? " lost" : "") + (g === "ME" ? " me" : ""));
+  const wrap = el("div", "chip" + (isForeign(g) ? " foreign" : "") + (g === "LOST" ? " lost" : "") + (g === "ME" ? " me" : "")
+    + (MAP.selected === n.num ? " sel" : ""));
   wrap.append(glyph(n, 30));
   const tag = el("div", "tag");
   const label = el("span", "", g === "LOST" ? `${n.short || "?"} · ${ago(n.lastHeard).replace("hace ", "")}` : (n.short || "?").slice(0, 6));
@@ -413,36 +444,89 @@ function chipFor(n) {
   wrap.append(tag);
   return wrap;
 }
-function popupFor(n) {
-  const d = el("div", "pop");
-  d.append(el("div", "t", n.long || n.short || n.id || "?"));
-  const bits = [ago(n.lastHeard)];
-  if (n.hops != null) bits.push(hopsText(n.hops) + (n.hops === 0 && n.snr != null ? ` · SNR ${n.snr}` : ""));
-  if (n.battery != null) bits.push(n.battery > 100 ? "enchufado" : `batería ${n.battery}%`);
-  if (n.alt != null) bits.push(`${n.alt} m`);
-  d.append(el("div", "label", bits.join(" · ")));
-  const acts = el("div", "acts");
-  if (!isMe(n)) { const b = el("button", "btn primary", "Mensaje"); b.onclick = () => { switchTab("chats"); openConv(`dm:${n.num}`); }; acts.append(b); }
-  const r = el("button", "btn", "Recorrido 24 h"); r.onclick = () => showTrack(n.num); acts.append(r);
-  d.append(acts);
-  return d;
+
+function visibleOnMap(n) {
+  if (n.lat == null || n.lon == null) return false;
+  if ((MAP.hiddenUntil.get(n.num) || 0) > Date.now()) return false;
+  if (isMe(n) || n.member) return true;            // los del grupo siempre (perdidos, con anillo naranja)
+  return MAP.showOthers && !isStale(n);            // los ajenos: con REP, y solo si se oyeron hace poco
 }
+
 function renderMap() {
   if (!MAP.map) return;
   const seen = new Set();
   for (const n of S.nodes.values()) {
-    if (n.lat == null || n.lon == null) continue;
-    // Como en la app: los del grupo siempre (perdidos con anillo naranja); los ajenos, solo si se oyeron hace poco.
-    if (!isMe(n) && !n.member && !MAP.all && isStale(n)) continue;
+    if (!visibleOnMap(n)) continue;
     seen.add(n.num);
     const icon = L.divIcon({ className: "", html: chipFor(n), iconSize: null, iconAnchor: [15, 15] });
     let mk = MAP.markers.get(n.num);
-    if (!mk) { mk = L.marker([n.lat, n.lon], { icon, zIndexOffset: isMe(n) ? 1000 : n.member ? 500 : 0 }).addTo(MAP.map); MAP.markers.set(n.num, mk); }
-    else { mk.setLatLng([n.lat, n.lon]); mk.setIcon(icon); }
-    mk.unbindPopup(); mk.bindPopup(() => popupFor(S.nodes.get(n.num) || n));
+    const z = isMe(n) ? 1000 : MAP.selected === n.num ? 900 : n.member ? 500 : 0;
+    if (!mk) {
+      mk = L.marker([n.lat, n.lon], { icon, zIndexOffset: z }).addTo(MAP.map);
+      mk.on("click", (e) => { L.DomEvent.stopPropagation(e); selectNode(n.num); });
+      MAP.markers.set(n.num, mk);
+    } else { mk.setLatLng([n.lat, n.lon]); mk.setIcon(icon); mk.setZIndexOffset(z); }
   }
   for (const [num, mk] of MAP.markers) if (!seen.has(num)) { mk.remove(); MAP.markers.delete(num); }
+  renderTracks(); renderMeasured(); updateTools(); renderCard();
 }
+
+function fitMap() {
+  const pts = [...MAP.markers.values()].map((m) => m.getLatLng());
+  if (pts.length) { MAP.map.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 14 }); MAP.fitted = true; }
+}
+
+// RAS: los rastros de las últimas 24 h de los que están en el mapa.
+async function renderTracks() {
+  MAP.tracks.forEach((t) => t.remove()); MAP.tracks = [];
+  if (!MAP.showTracks || !MAP.map) return;
+  if (!MAP.trackData || Date.now() - MAP.trackData.at > 60_000) MAP.trackData = { at: Date.now(), data: await api("/api/tracks?hours=24") };
+  MAP.tracks.forEach((t) => t.remove()); MAP.tracks = [];
+  for (const [num, pts] of Object.entries(MAP.trackData.data)) {
+    const n = S.nodes.get(+num);
+    if (!n || pts.length < 2 || !visibleOnMap(n)) continue;
+    MAP.tracks.push(L.polyline(pts, { color: inkOf(n), weight: 2.5, opacity: 0.75, interactive: false }).addTo(MAP.map));
+  }
+}
+
+// MED: lo medido de verdad (paquetes que llegaron directo, desde donde estaba el otro), con la escala de la cobertura.
+function renderMeasured() {
+  if (MAP.measLayer) { MAP.measLayer.remove(); MAP.measLayer = null; }
+  if (!MAP.showMeasured || !MAP.map || !MAP.measurements.length) return;
+  MAP.measLayer = L.layerGroup(MAP.measurements.map((m) => L.circleMarker([m.lat, m.lon], {
+    radius: 6, color: "rgba(0,0,0,.8)", weight: 1, fillColor: measColor(m), fillOpacity: 0.94,
+  }).bindTooltip(`${nodeShort(m.node)} · ${(m.dist / 1000).toFixed(1).replace(".", ",")} km · RSSI ${m.rssi} · SNR ${m.snr}`)))
+    .addTo(MAP.map);
+}
+
+function renderWaypoints() {
+  if (!MAP.map) return;
+  MAP.wps.forEach((m) => m.remove()); MAP.wps.clear();
+  for (const w of MAP.waypoints) {
+    const wrap = el("div", "chip wp");
+    wrap.append(el("div", "wp-icon", w.icon ? String.fromCodePoint(w.icon) : "📍"));
+    const tag = el("div", "tag"); tag.append(el("span", "", w.name || "Waypoint")); wrap.append(tag);
+    const mk = L.marker([w.lat, w.lon], { icon: L.divIcon({ className: "", html: wrap, iconSize: null, iconAnchor: [12, 12] }) })
+      .bindPopup(() => { const d = el("div", "pop"); d.append(el("div", "t", w.name || "Waypoint"));
+        if (w.description) d.append(el("div", "s", w.description));
+        d.append(el("div", "label", `de ${nodeShort(w.node)} · ${ago(w.ts)}`)); return d; })
+      .addTo(MAP.map);
+    MAP.wps.set(w.id, mk);
+  }
+}
+
+function updateTools() {
+  $("medBtn").classList.toggle("hidden", !MAP.measurements.length);
+  $("rasBtn").classList.toggle("on", MAP.showTracks);
+  $("medBtn").classList.toggle("on", MAP.showMeasured);
+  $("repBtn").classList.toggle("on", MAP.showOthers);
+  $("medLegend").classList.toggle("hidden", !MAP.showMeasured);
+}
+$("todoBtn").onclick = fitMap;
+$("rasBtn").onclick = () => { MAP.showTracks = !MAP.showTracks; renderMap(); };
+$("medBtn").onclick = () => { MAP.showMeasured = !MAP.showMeasured; renderMap(); };
+$("repBtn").onclick = () => { MAP.showOthers = !MAP.showOthers; renderMap(); };
+
 function renderLegend() {
   const lg = $("legend"); lg.replaceChildren();
   const ex = (role, member, extra = {}) => ({ num: 1, short: "", role, member, lastHeard: now(), ...extra });
@@ -451,23 +535,194 @@ function renderLegend() {
     [ex("CLIENT", true), "Del grupo"], [ex("ROUTER", true), "Fijo del grupo"],
     [ex("CLIENT", true, { lastHeard: 0 }), "Perdido"], [ex("ROUTER", false), "Ajeno que repite"], [ex("CLIENT_MUTE", false), "Ajeno que no repite"],
   ]) { lg.append(glyph(n, 22), el("span", "label", t)); }
+  const ml = $("medLegend"); ml.replaceChildren(el("span", "label", "al límite"));
+  const bar = el("span", "medbar");
+  bar.style.background = `linear-gradient(90deg, ${[0, .25, .5, .75, 1].map((m) => cmr(0.16 + 0.76 * m)).join(",")})`;
+  ml.append(bar, el("span", "label", "fuerte"));
 }
-function fitMap() {
-  const pts = [...MAP.markers.values()].map((m) => m.getLatLng());
-  if (pts.length) { MAP.map.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 14 }); MAP.fitted = true; }
+
+// --- la ficha del nodo (NodeCard) ---
+function selectNode(num, center = false) {
+  if (MAP.selected !== num) { MAP.more = MAP.more && true; MAP.forgetAsk = false; MAP.note = null; }
+  MAP.selected = num; MAP.collapsed = false;
+  const n = S.nodes.get(num);
+  if (center && n?.lat != null && MAP.map) MAP.map.setView([n.lat, n.lon], Math.max(MAP.map.getZoom(), 13));
+  renderMap();
+}
+function closeCard() { MAP.selected = null; MAP.forgetAsk = false; MAP.note = null; renderMap(); }
+
+function kindOf(n) {
+  const g = glyphOf(n), lost = !isMe(n) && isLost(n);
+  if (g === "ME") return "Este nodo · la base";
+  if (isForeign(g)) return repeats(n) ? "Repetidor ajeno" : "Ajeno · no repite";
+  if (g === "BASE" || (g === "LOST" && n.role === "CLIENT_BASE")) return "Grupo · base" + (lost ? " · sin noticias" : "");
+  if (FIXED.has(n.role)) return "Grupo · fijo" + (lost ? " · sin noticias" : "");
+  return lost ? "Grupo · sin noticias" : "Grupo";
+}
+function tile(label, value, { warn = false, nBars = null, grow = 1 } = {}) {
+  const t = el("div", "tile"); t.style.flex = grow;
+  t.append(el("div", "label", label));
+  const v = el("div", "v" + (warn ? " warn" : ""), value);
+  if (nBars != null) { const row = el("div", "vrow"); row.append(v, barsSvg(nBars, css("--text"))); t.append(row); } else t.append(v);
+  return t;
+}
+function textBtn(label, onClick, cls = "") { const b = el("button", "tbtn " + cls, label); b.onclick = onClick; return b; }
+
+function renderCard() {
+  const box = $("card");
+  const n = MAP.selected != null ? S.nodes.get(MAP.selected) : null;
+  if (!n || S.view !== "map") { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden"); box.replaceChildren();
+  const lost = !isMe(n) && isLost(n);
+  box.style.borderLeftColor = lost ? css("--attn") : isMe(n) ? css("--me") : css("--text");
+  const head = el("div", "card-head");
+  const title = el("div", "label", MAP.collapsed ? `${kindOf(n)} · ${n.short || n.id}` : kindOf(n));
+  head.append(title, textBtn(MAP.collapsed ? "▴" : "▾", () => { MAP.collapsed = !MAP.collapsed; renderCard(); }),
+    textBtn("✕", closeCard));
+  box.append(head);
+  if (MAP.collapsed) return;
+
+  // Varios nodos en el mismo lugar: se elige cuál ver.
+  const stack = [...S.nodes.values()].filter((o) => o.lat != null && n.lat != null && visibleOnMap(o)
+    && Math.abs(o.lat - n.lat) < 1e-4 && Math.abs(o.lon - n.lon) < 1e-4);
+  if (stack.length > 1) {
+    box.append(el("div", "label", `${stack.length} nodos en este lugar`));
+    const row = el("div", "stack");
+    for (const o of stack) { const c = el("button", "schip" + (o.num === n.num ? " on" : ""), o.short || o.id); c.onclick = () => selectNode(o.num); row.append(c); }
+    box.append(row);
+  }
+  const name = el("div", "card-name");
+  const sh = el("span", "big", (n.short || "?").toUpperCase());
+  sh.style.color = lost ? css("--attn") : isMe(n) ? css("--me") : n.member ? memberColor(n.num) : css("--text");
+  name.append(sh, el("span", "long", n.long || n.id || ""));
+  box.append(name);
+
+  const tiles = el("div", "tiles");
+  tiles.append(
+    tile("Oído", isMe(n) ? "ahora" : ago(n.lastHeard).replace("hace ", ""), { warn: lost }),
+    tile("Enlace", n.hops == null ? "—" : n.hops === 0 ? "dir." : String(n.hops), { nBars: !isMe(n) && !lost ? bars(n) : null }),
+    tile("Dist.", distBearing(n) || "—", { grow: 1.3 }));
+  box.append(tiles);
+
+  // Sin ficha: no se sabe nombre, rol ni clave (un privado falla "sin su clave"). Se pide por radio.
+  if (!isMe(n) && !n.long) {
+    const r = el("div", "card-row");
+    r.append(el("div", "muted", "Todavía no llegó su ficha: no se sabe el nombre ni el rol."), textBtn("Pedir datos", () => askInfo(n)));
+    box.append(r);
+  }
+
+  const acts = el("div", "card-acts");
+  if (!isMe(n)) {
+    const m = el("button", "btn primary", "Mensaje"); m.onclick = () => { switchTab("chats"); openConv(`dm:${n.num}`); }; m.style.flex = 1.4;
+    const t = el("button", "btn", "Medir señal"); t.onclick = () => traceTo(n); t.style.flex = 1.2;
+    t.disabled = TRACE.state === "pending";
+    acts.append(m, t);
+  }
+  const more = el("button", "btn", MAP.more ? "Menos" : "Más"); more.style.flex = 1;
+  more.onclick = () => { MAP.more = !MAP.more; renderCard(); };
+  acts.append(more);
+  box.append(acts);
+  if (!isMe(n)) {
+    const r = el("div", "card-row end");
+    r.append(textBtn("Ocultar 1 min", () => hideNode(n.num)));
+    box.append(r);
+  }
+
+  if (TRACE.node === n.num && TRACE.state) box.append(traceView(n));
+
+  if (MAP.more) {
+    box.append(el("hr"));
+    const extra = [];
+    if (n.battery != null) extra.push(n.battery > 100 ? "batería: USB" : `batería ${n.battery} %`);
+    if (n.hops === 0 && n.snr != null) extra.push(`SNR ${(+n.snr).toFixed(1)} dB`);
+    if (n.chUtil != null) extra.push(`canal ${(+n.chUtil).toFixed(0)} %`);
+    if (n.alt != null) extra.push(`altura ${n.alt} m`);
+    const tr = MAP.trackData?.data?.[n.num]; if (tr?.length > 1) extra.push(`rastro ${tr.length} pts`);
+    if (extra.length) box.append(el("div", "label extra", extra.join(" · ")));
+    const hw = [n.hw, n.role && n.role !== "CLIENT" ? n.role : null, n.id].filter(Boolean).join(" · ");
+    if (hw) box.append(el("div", "label", hw.replace(/_/g, " ")));
+    const r = el("div", "card-row");
+    r.append(textBtn("Recorrido 24 h", () => showTrack(n.num)));
+    if (!isMe(n)) {
+      const fav = textBtn(n.favorite ? "★ Favorito" : "☆ Favorito", () => setFavorite(n, !n.favorite), n.favorite ? "me" : "");
+      r.append(fav, textBtn("Pedir datos", () => askInfo(n)), textBtn("Olvidar", () => { MAP.forgetAsk = true; renderCard(); }, "dim"));
+    }
+    box.append(r);
+    if (MAP.forgetAsk) {
+      const q = el("div", "confirm");
+      q.append(el("div", "", `¿Olvidar ${n.short || n.id}? La base lo borra de su lista y sale del mapa. Si en realidad sigue activo, vuelve a aparecer la próxima vez que transmita.`));
+      const row = el("div", "card-row end");
+      row.append(textBtn("Cancelar", () => { MAP.forgetAsk = false; renderCard(); }), textBtn("Olvidar", () => forgetNode(n), "warn"));
+      q.append(row); box.append(q);
+    }
+  }
+  if (MAP.note) box.append(el("div", "muted note", MAP.note));
+}
+
+function hideNode(num) {
+  MAP.hiddenUntil.set(num, Date.now() + HIDE_MS);
+  MAP.selected = null;
+  setTimeout(() => { if ((MAP.hiddenUntil.get(num) || 0) <= Date.now()) { MAP.hiddenUntil.delete(num); renderMap(); } }, HIDE_MS + 100);
+  renderMap();
+}
+async function nodeAction(path, okNote) {
+  try { await api(path, { method: "POST" }); MAP.note = okNote; } catch (e) { MAP.note = "✗ " + e.message; }
+  renderCard();
+}
+const askInfo = (n) => nodeAction(`/api/ask-info/${n.num}`, "Datos pedidos: si contesta, se actualizan en un rato (depende de los saltos).");
+async function setFavorite(n, on) {
+  await nodeAction(`/api/favorite/${n.num}?on=${on}`, on ? "Marcado como favorito en la base." : "Ya no es favorito.");
+}
+async function forgetNode(n) {
+  try { await api(`/api/forget/${n.num}`, { method: "POST" }); S.nodes.delete(n.num); MAP.selected = null; MAP.forgetAsk = false; renderNodes(); renderMap(); renderTop(); }
+  catch (e) { MAP.note = "✗ " + e.message; renderCard(); }
 }
 async function showTrack(num) {
   const pts = await api(`/api/track/${num}?hours=24`);
   if (MAP.track) MAP.track.remove();
-  MAP.map.closePopup();
-  if (pts.length < 2) { L.popup().setLatLng(MAP.map.getCenter()).setContent(el("div", "pop", "Sin recorrido guardado en las últimas 24 h.")).openOn(MAP.map); return; }
+  if (pts.length < 2) { MAP.note = "Sin recorrido guardado en las últimas 24 h."; renderCard(); return; }
   MAP.track = L.polyline(pts.map((p) => [p.lat, p.lon]), { color: css("--attn"), weight: 4, opacity: 0.9 }).addTo(MAP.map);
   MAP.map.fitBounds(MAP.track.getBounds().pad(0.2));
   $("trackClear").classList.remove("hidden");
 }
 $("trackClear").onclick = () => { if (MAP.track) MAP.track.remove(); MAP.track = null; $("trackClear").classList.add("hidden"); };
-$("allBtn").onclick = () => { MAP.all = !MAP.all; $("allBtn").classList.toggle("on", MAP.all); renderMap(); };
-$("fitBtn").onclick = fitMap;
+
+// --- Medir señal (como el MK1): IDA y VUELTA con el SNR de cada salto ---
+const TRACE = { node: null, state: null, result: null, me: null };
+async function traceTo(n) {
+  try { Object.assign(TRACE, await api(`/api/trace/${n.num}`, { method: "POST" })); MAP.note = null; }
+  catch (e) { MAP.note = "✗ " + e.message; }
+  renderCard();
+}
+function traceView(n) {
+  const box = el("div", "trace");
+  box.append(el("div", "label", "Medir señal"));
+  if (TRACE.state === "pending") { box.append(el("div", "big2", "Midiendo…"), el("div", "muted", "puede tardar hasta 90 s")); return box; }
+  if (TRACE.state === "failed") { box.append(el("div", "big2 warn", "Sin respuesta"), el("div", "muted", "No volvió en 90 s. Puede estar lejos, apagado o sin saltos libres.")); return box; }
+  const r = TRACE.result || {};
+  const q4 = (v) => (v == null || v === -128 ? null : v / 4);
+  const hops = (towards) => {
+    const path = [towards ? TRACE.me : n.num, ...((towards ? r.route : r.routeBack) || []), towards ? n.num : TRACE.me];
+    const snr = (towards ? r.snrTowards : r.snrBack) || [];
+    return path.slice(0, -1).map((from, i) => {
+      let s = q4(snr[i]);
+      if (!towards && i === path.length - 2 && s == null && r.rxSnr != null) s = r.rxSnr;
+      return { from, to: path[i + 1], snr: s };
+    });
+  };
+  const chain = (h) => h.map((x) => `${nodeShort(x.from)} ${x.snr == null ? "?" : (x.snr >= 0 ? "+" : "") + x.snr.toFixed(0) + " dB"}`).join(" » ") + (h.length ? ` » ${nodeShort(h[h.length - 1].to)}` : "");
+  const ida = hops(true), vuelta = hops(false);
+  box.append(el("div", "label", "Ida"), el("div", "chain", chain(ida)));
+  if ((r.routeBack || r.snrBack || []).length || vuelta.some((x) => x.snr != null)) box.append(el("div", "label", "Vuelta"), el("div", "chain", chain(vuelta)));
+  const all = [...ida, ...vuelta].filter((x) => x.snr != null);
+  if (all.length) {
+    const worst = all.reduce((a, b) => (b.snr < a.snr ? b : a));
+    const q = worst.snr >= -5 ? "bueno" : worst.snr >= -12 ? "justo" : "flojo";
+    box.append(el("div", "muted", `${ida.length - 1 === 0 ? "Directo" : `${ida.length - 1} salto${ida.length - 1 === 1 ? "" : "s"}`} · enlace ${q} · el más débil: ${nodeShort(worst.from)} → ${nodeShort(worst.to)} ${worst.snr.toFixed(0)} dB`));
+  }
+  const again = el("button", "tbtn", "Medir otra vez"); again.onclick = () => traceTo(n); box.append(again);
+  return box;
+}
 
 // --- bot ---
 const MODES = [["siempre", "Siempre"], ["nombrado", "Si lo nombran"], ["pruebas", "Solo pruebas de señal"], ["nunca", "Nunca"]];
@@ -513,7 +768,7 @@ function onMessage(m) {
 }
 let nodesTimer = null;
 function scheduleNodes() { clearTimeout(nodesTimer); nodesTimer = setTimeout(() => { renderNodes(); renderTop(); renderMap(); renderConvs(); }, 300); }
-function rerenderAll() { renderTop(); renderNodes(); renderConvs(); renderMsgs(); if (MAP.map) { MAP.markers.forEach((m) => m.remove()); MAP.markers.clear(); renderMap(); renderLegend(); } }
+function rerenderAll() { renderTop(); renderNodes(); renderConvs(); renderMsgs(); if (MAP.map) { MAP.markers.forEach((m) => m.remove()); MAP.markers.clear(); renderMap(); renderLegend(); renderWaypoints(); } }
 
 function connectWs() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
@@ -526,6 +781,10 @@ function connectWs() {
       const n = S.nodes.get(ev.node);
       if (n) { n.lat = ev.lat; n.lon = ev.lon; n.lastHeard = Math.max(n.lastHeard || 0, ev.ts); scheduleNodes(); }
     } else if (ev.type === "bot") renderBot(ev.bot);
+    else if (ev.type === "trace") { Object.assign(TRACE, ev.trace); renderCard(); }
+    else if (ev.type === "measurement") { MAP.measurements.push(ev.measurement); if (MAP.showMeasured) renderMeasured(); updateTools(); }
+    else if (ev.type === "waypoints") { MAP.waypoints = ev.waypoints; renderWaypoints(); }
+    else if (ev.type === "forget") { S.nodes.delete(ev.node); scheduleNodes(); }
   };
   ws.onclose = () => { applyState({ connected: false }); setTimeout(connectWs, 3000); };
 }
@@ -535,6 +794,7 @@ async function init() {
   nodes.forEach((n) => S.nodes.set(n.num, n));
   convs.forEach((m) => S.convs.set(m.conv, m));
   applyState(st); renderNodes(); renderBot(bot);
+  api("/api/trace").then((t) => Object.assign(TRACE, t)).catch(() => {});
   connectWs();
   setInterval(() => { renderNodes(); renderTop(); renderMap(); }, 60000);
 }

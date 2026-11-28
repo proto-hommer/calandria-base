@@ -76,8 +76,15 @@ nodo por Bluetooth (falta confirmarlo con más nodos).
   grupo que no se oyen hace más de una hora (13 h los fijos) aparecen perdidos, con el anillo naranja.
 - El contador de bytes avisa cuando el mensaje no entra en un paquete (200 bytes; los acentos cuentan doble).
 
-- **Mapa:** los del grupo siempre; los ajenos, solo si se oyeron en la última media hora (con **Todo**,
-  todos). Clic en uno
+- **Mapa:** los del grupo siempre; los ajenos, si se oyeron en la última media hora. Las herramientas son
+  las de la app: **TODO** (ver todos), **RAS** (rastros de 24 h), **MED** (lo medido de verdad: cada
+  paquete que llegó directo, pintado donde estaba el otro, de "al límite" a "fuerte") y **REP** (mostrar u
+  ocultar los ajenos). También se ven los waypoints que manda el grupo.
+- **Ficha del nodo:** tocando un nodo en el mapa o en la lista. Igual que en la app: oído, enlace con
+  barras y distancia desde la base; **Mensaje**, **Medir señal** (como el MK1: la ida y la vuelta con el
+  SNR de cada salto, el enlace y el salto más débil) y **Más** (batería, SNR, rastro, ★ favorito,
+  pedir datos, olvidar). **Ocultar 1 min** lo saca del mapa un minuto, para que no tape lo que querés
+  mostrar. Clic en uno
   para escribirle o ver su recorrido de las últimas 24 horas. Los mapas son de OpenStreetMap.
 - **Preguntale al bot:** abajo a la izquierda, un chat chico para dudas (LoRa, antenas, la app). No sale
   por la radio: lo contesta el modelo de la PC. La charla queda solo en ese navegador.
@@ -107,7 +114,8 @@ primer mensaje. La configuración queda en `data/bot.json`.
 
 ## Lo que viene
 
-- Abrirla desde afuera de casa, y que otros (con internet) puedan usar el bot desde la web.
+- Lo que falta de la app: alcance y perfil del terreno, antena de cada nodo, crear waypoints, mensajes
+  rápidos y la configuración del grupo.
 
 ## Licencia
 

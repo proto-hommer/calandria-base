@@ -91,6 +91,47 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth) -> FastAPI:
     def track(node: int, hours: float = 24):
         return store.track(node, time.time() - hours * 3600)
 
+    def act(f, *args):
+        try:
+            return f(*args)
+        except (ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/trace/{node}")
+    def trace(node: int):
+        return act(radio.trace_to, node)
+
+    @app.get("/api/trace")
+    def trace_get():
+        return radio.trace_view()
+
+    @app.post("/api/ask-info/{node}")
+    def ask_info(node: int):
+        act(radio.ask_info, node)
+        return {"ok": True}
+
+    @app.post("/api/favorite/{node}")
+    def favorite(node: int, on: bool = True):
+        act(radio.set_favorite, node, on)
+        return {"ok": True}
+
+    @app.post("/api/forget/{node}")
+    def forget(node: int):
+        act(radio.forget, node)
+        return {"ok": True}
+
+    @app.get("/api/measurements")
+    def measurements(days: float = 30):
+        return store.measurements(time.time() - days * 86400)
+
+    @app.get("/api/tracks")
+    def tracks(hours: float = 24):
+        return store.tracks(time.time() - hours * 3600)
+
+    @app.get("/api/waypoints")
+    def waypoints():
+        return store.waypoints()
+
     @app.post("/api/send")
     def send(body: SendBody):
         try:

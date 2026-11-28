@@ -1,8 +1,12 @@
 """La conexión con el nodo base por USB (librería oficial `meshtastic`), con reconexión sola."""
 import logging
+import math
 import threading
 import time
 from typing import Callable
+
+from google.protobuf import json_format
+from meshtastic.protobuf import mesh_pb2, portnums_pb2
 
 from meshtastic.serial_interface import SerialInterface
 from meshtastic.util import findPorts
@@ -13,6 +17,17 @@ from .store import BROADCAST, Store, conv_of
 log = logging.getLogger("base.radio")
 
 MAX_TEXT_BYTES = 200  # lo que entra cómodo en un paquete (el máximo del payload es 233)
+TRACE_TIMEOUT_S = 90   # "Medir señal": como en el MK1, puede tardar hasta 90 s
+TRACE_COOLDOWN_S = 30  # una a la vez y con pausa: cada medición ocupa la radio de la zona
+ASK_COOLDOWN_S = 60    # "Pedir datos": como mucho una por minuto
+
+
+def distance_m(lat1, lon1, lat2, lon2) -> float:
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
 
 
 def node_view(n: dict) -> dict:
@@ -54,6 +69,8 @@ class Radio:
         self.listeners: list[Callable[[dict], None]] = []
         self.on_text: list[Callable[[dict], None]] = []  # para el bot: cada mensaje de texto nuevo que llega
         self._lost = threading.Event()
+        self.trace = {"node": None, "state": None, "sent": 0.0, "result": None}  # la última "Medir señal"
+        self.asked: dict[int, float] = {}
         pub.subscribe(self._on_receive, "meshtastic.receive")
         pub.subscribe(self._on_node, "meshtastic.node.updated")
         pub.subscribe(self._on_lost, "meshtastic.connection.lost")
@@ -153,6 +170,7 @@ class Radio:
         d = packet.get("decoded") or {}
         port = d.get("portnum")
         frm, to = packet.get("from"), packet.get("to", BROADCAST)
+        self._measure(packet, frm)
         # Del grupo = favorito en la base (CalandriApp marca así a los del grupo) o se lo oyó hablar a todos por
         # el canal privado (índice 0): los ajenos no tienen su clave.
         if d and to == BROADCAST and packet.get("channel", 0) == 0 and frm != self.me and self.store.add_member(frm):
@@ -182,6 +200,17 @@ class Radio:
             lat, lon = p.get("latitude"), p.get("longitude")
             if lat is not None and lon is not None and self.store.add_position(frm, lat, lon, p.get("altitude")):
                 self.emit({"type": "position", "node": frm, "lat": lat, "lon": lon, "ts": time.time()})
+        elif port == "WAYPOINT_APP":
+            w = d.get("waypoint") or {}
+            if w.get("id"):
+                lat, lon = w.get("latitudeI"), w.get("longitudeI")
+                if lat is None or lon is None:  # sin posición = lo borraron
+                    self.store.delete_waypoint(w["id"])
+                else:
+                    self.store.save_waypoint(w["id"], frm, {
+                        "name": w.get("name", ""), "description": w.get("description", ""),
+                        "lat": lat / 1e7, "lon": lon / 1e7, "icon": w.get("icon", 0), "expire": w.get("expire", 0)})
+                self.emit({"type": "waypoints", "waypoints": self.store.waypoints()})
         elif port == "ROUTING_APP" and d.get("requestId"):
             r = d.get("routing") or {}
             err = r.get("errorReason", "NONE")
@@ -194,6 +223,105 @@ class Radio:
             m = self.store.set_status(d["requestId"], status, self.me)
             if m:
                 self.emit({"type": "status", "message": m})
+
+    def _measure(self, packet: dict, frm: int):
+        """Paquete DIRECTO (sin repetidores) de alguien con posición de hace menos de 15 min: una medición
+        real de señal, como el MED de la app. La base está quieta, así que su posición es la de siempre."""
+        hs, hl, rssi, snr = packet.get("hopStart"), packet.get("hopLimit"), packet.get("rxRssi"), packet.get("rxSnr")
+        if hs is None or hl is None or hs != hl or rssi is None or snr is None or frm == self.me:
+            return
+        me = (self.iface.nodesByNum or {}).get(self.me) or {}
+        mp = me.get("position") or {}
+        if mp.get("latitude") is None:
+            return
+        last = self.store.track(frm, time.time() - 15 * 60)
+        if not last:
+            return
+        p = last[-1]
+        dist = distance_m(mp["latitude"], mp["longitude"], p["lat"], p["lon"])
+        if dist < 150:  # más cerca, el GPS erra más que la distancia
+            return
+        m = self.store.add_measurement(frm, p["lat"], p["lon"], dist, int(rssi), float(snr))
+        if m:
+            self.emit({"type": "measurement", "measurement": m})
+
+    # --- acciones sobre un nodo (las mismas de la ficha de la app y del MK1) ---
+
+    def trace_to(self, num: int) -> dict:
+        """Medir señal: un traceroute. Uno a la vez, con pausa, solo cuando alguien lo pide."""
+        if not (self.iface and self.connected):
+            raise RuntimeError("La base no está conectada")
+        now = time.time()
+        t = self.trace
+        if t["state"] == "pending" and now - t["sent"] < TRACE_TIMEOUT_S:
+            raise ValueError("Ya hay una medición en curso")
+        if now - t["sent"] < TRACE_COOLDOWN_S:
+            raise ValueError(f"Esperá {int(TRACE_COOLDOWN_S - (now - t['sent'])) + 1} s para medir otra vez")
+        hop = self.iface.localNode.localConfig.lora.hop_limit or 3
+        self.trace = {"node": num, "state": "pending", "sent": now, "result": None}
+
+        def on_response(p: dict):
+            d = p.get("decoded") or {}
+            r = d.get("traceroute") or {}
+            r.pop("raw", None)
+            self.trace.update(state="done", result={
+                "route": r.get("route", []), "snrTowards": r.get("snrTowards", []),
+                "routeBack": r.get("routeBack", []), "snrBack": r.get("snrBack", []), "rxSnr": p.get("rxSnr")})
+            self.emit({"type": "trace", "trace": self.trace_view()})
+
+        self.iface.sendData(mesh_pb2.RouteDiscovery().SerializeToString(), destinationId=num,
+                            portNum=portnums_pb2.PortNum.TRACEROUTE_APP, wantResponse=True,
+                            onResponse=on_response, hopLimit=hop)
+
+        def timeout(sent=now):
+            time.sleep(TRACE_TIMEOUT_S)
+            if self.trace["sent"] == sent and self.trace["state"] == "pending":
+                self.trace["state"] = "failed"
+                self.emit({"type": "trace", "trace": self.trace_view()})
+
+        threading.Thread(target=timeout, daemon=True).start()
+        view = self.trace_view()
+        self.emit({"type": "trace", "trace": view})
+        return view
+
+    def trace_view(self) -> dict:
+        t = self.trace
+        return {"node": t["node"], "state": t["state"], "sent": t["sent"], "result": t["result"], "me": self.me}
+
+    def ask_info(self, num: int):
+        """Pedir datos: le mandamos nuestra ficha pidiendo respuesta, y contesta con la suya (nombre, rol, clave)."""
+        if not (self.iface and self.connected):
+            raise RuntimeError("La base no está conectada")
+        now = time.time()
+        if now - self.asked.get(num, 0) < ASK_COOLDOWN_S:
+            raise ValueError("Ya se pidió hace menos de un minuto")
+        mine = ((self.iface.nodesByNum or {}).get(self.me) or {}).get("user") or {}
+        user = mesh_pb2.User()
+        json_format.ParseDict({k: v for k, v in mine.items() if k != "raw"}, user, ignore_unknown_fields=True)
+        self.iface.sendData(user.SerializeToString(), destinationId=num, portNum=portnums_pb2.PortNum.NODEINFO_APP,
+                            wantResponse=True)
+        self.asked[num] = now
+
+    def set_favorite(self, num: int, on: bool):
+        if not (self.iface and self.connected):
+            raise RuntimeError("La base no está conectada")
+        (self.iface.localNode.setFavorite if on else self.iface.localNode.removeFavorite)(num)
+        n = (self.iface.nodesByNum or {}).get(num)
+        if n is not None:
+            n["isFavorite"] = on
+            self._on_node(node=n, interface=self.iface)
+
+    def forget(self, num: int):
+        """Olvidar: el nodo conectado lo borra de su lista. Si sigue activo, vuelve cuando transmita."""
+        if not (self.iface and self.connected):
+            raise RuntimeError("La base no está conectada")
+        if num == self.me:
+            raise ValueError("No se puede olvidar la base")
+        self.iface.localNode.removeNode(num)
+        n = (self.iface.nodesByNum or {}).pop(num, None)
+        if n and (n.get("user") or {}).get("id"):
+            (self.iface.nodes or {}).pop(n["user"]["id"], None)
+        self.emit({"type": "forget", "node": num})
 
     # --- enviar ---
 
