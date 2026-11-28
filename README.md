@@ -1,173 +1,227 @@
-# Calandria Base
+<p align="center"><img src="docs/img/banner.png" alt="Calandria Base: mesh, LoRa, web" width="100%"/></p>
 
-Cliente web para el **nodo base** de una red [Meshtastic](https://meshtastic.org): un programa que corre en
-la PC, queda conectado al nodo por USB y te da una página con el **chat** (grupo, público y privados) y la
-**lista de nodos**, con todo guardado en un historial local. Es parte de la familia Calandria, junto con
-[CalandriApp](https://github.com/proto-hommer/calandriapp) y el
-[Calandria MK1](https://github.com/proto-hommer/calandria-mk1-epaper).
+**Un cliente web para el nodo base de una red Meshtastic: lo dejás conectado a una PC y tenés el chat, el
+mapa, los nodos, el grupo y un bot de IA local en el navegador, desde la PC o desde el celular.**
 
-> **Estado:** alpha. Chat, nodos, mapa con recorridos y un bot de IA local
-> (con [Ollama](https://ollama.com)) que contesta en la red.
+Versión **0.1** (alpha) | Windows o Mac | *powered by Meshtastic®*
 
-Se ve y se lee igual que CalandriApp: los mismos colores (cian = la base, naranja = lo que pide atención,
-violeta = ajenos que repiten), las mismas formas de nodo, las barras de señal y el mapa oscuro.
+[![Bajar](https://img.shields.io/badge/bajar-ZIP-2ea44f)](https://github.com/proto-hommer/calandria-base/archive/refs/heads/main.zip)
 
-## Cómo funciona
+**Enchufás el nodo a la PC (por USB o Bluetooth), hacés doble clic en `iniciar` y abrís la página.**
 
-```
- nodo base ──USB──► servidor en la PC ──► página web (chat, nodos, mapa, bot)
-                        │                    se abre en el navegador
-                        ├─ guarda todo en data/base.db (mensajes, posiciones, nodos)
-                        └─ bot: le pregunta a Ollama, en esta misma PC
-```
+**¿Nuevo en esto?** Qué es LoRa, una red mesh y Meshtastic, y qué te hace falta, está explicado desde cero en
+[Si recién llegás](https://github.com/proto-hommer/calandriapp#si-recien-llegas), en el repo de CalandriApp.
 
-- **Todo queda en tu PC.** No hay cuentas, ni nube, ni nada que salga a internet.
-- La página escucha **solo en esta PC**, salvo que la arranques con `--lan` (ver abajo): ahí la abren los
-  aparatos de tu WiFi, con clave.
-- Las claves de los canales nunca llegan a la página.
-- Funciona con **cualquier** nodo Meshtastic por USB, no solo con los Calandria.
+<p align="center">
+  <img src="docs/img/intro-nodos.png" alt="Intro: se escanea el relieve y aparecen los nodos" width="32%"/>
+  &nbsp;
+  <img src="docs/img/intro-calandria.png" alt="Intro: los nodos forman la calandria" width="32%"/>
+  &nbsp;
+  <img src="docs/img/entrar.png" alt="Entrar con usuario o sin usuario" width="24%"/>
+</p>
+<p align="center"><i>La intro (la misma de CalandriApp) y la pantalla para entrar desde otro aparato: con usuario, o sin usuario como cliente común.</i></p>
 
-## Instalar y usar (Windows)
+* * *
 
-Hace falta [Python](https://www.python.org/downloads/) 3.11 o más nuevo.
+<a id="que-es-esto"></a>
+<p><img src="docs/img/titulos/que-es-esto.png" alt="Qué es esto" width="100%"/></p>
 
-```
-git clone https://github.com/proto-hommer/calandria-base
-cd calandria-base
-python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-```
+Un nodo Meshtastic se maneja desde el celular por Bluetooth. Pero un nodo que queda **fijo** (en una casa,
+en un techo, en la oficina) está mejor atendido por una **PC**: siempre conectada, guardando todo lo que
+pasa por la red, con pantalla grande y con fuerza para correr un modelo de IA.
 
-Enchufá el nodo por USB y arrancalo:
+Calandria Base es eso: un programa que corre en la PC, queda conectado al nodo y arma una **página web**
+con todo lo de [CalandriApp](https://github.com/proto-hommer/calandriapp), con la misma identidad: los
+mismos colores (cian = la base, naranja = lo que pide atención, violeta = ajenos que repiten), las mismas
+formas de nodo, las barras de señal y el mapa oscuro. Anda con **cualquier** nodo Meshtastic, no solo con
+los Calandria.
 
-```
-.venv\Scripts\python -m base
-```
+<p><img src="docs/img/titulos/s-mensajes.png" alt="Mensajes" height="26"/></p>
 
-o con doble clic en `iniciar.bat`, que además la deja abierta para el celular. Después abrí
-**http://localhost:8323**. Al arrancar se ve una intro corta, la misma de CalandriApp (un toque la saltea).
+El canal del grupo, el público y los privados, con historial guardado en la PC (al abrir la página ves lo
+que pasó mientras no mirabas). Cada mensaje tuyo dice si llegó: `enviando…`, `✓ salió`, `✓ repetido`,
+`✓✓ entregado` o por qué no llegó. Doble clic en un mensaje para responderlo, clic en un nombre para
+escribirle en privado, y arriba del cuadro los **mensajes rápidos** del nodo. El contador avisa cuando el
+mensaje no entra en un paquete (200 bytes; los acentos cuentan doble).
 
-### En una Mac
+<p align="center"><img src="docs/img/mensajes.png" alt="Un privado con respuestas del bot" width="90%"/></p>
+
+<p><img src="docs/img/titulos/s-nodos-y-mapa.png" alt="Nodos y mapa" height="26"/></p>
+
+La lista de nodos como en la app: primero **el grupo** (perdidos con el anillo cortado naranja), después
+**repetidores y otros**, con saltos, señal y batería. En el mapa, las herramientas de siempre:
+**TODO** (ver todos), **RAS** (rastros de 24 h), **MED** (lo medido de verdad: cada paquete que llegó
+directo, pintado donde estaba el otro, de "al límite" a "fuerte") y **REP** (mostrar u ocultar los ajenos).
+Se ven los waypoints del grupo, y con **clic derecho** (o mantener apretado en el celular) se crea uno.
+
+<p align="center"><img src="docs/img/nodos-y-bot.png" alt="El grupo en la lista de nodos y el panel Preguntale al bot" width="90%"/></p>
+
+<p><img src="docs/img/titulos/s-la-ficha-de-un-nodo.png" alt="La ficha de un nodo" height="26"/></p>
+
+Tocando un nodo: cuándo se lo oyó, el enlace con sus barras y la distancia desde la base. **Mensaje**,
+**Medir señal** (como el MK1: la ida y la vuelta con el SNR de cada salto, cómo es el enlace y cuál es el
+salto más débil) y **Más**: batería, SNR, rastro, ★ favorito, pedir datos y olvidar. **Ocultar 1 min**
+lo saca del mapa un minuto, para que no tape lo que querés mostrar.
+
+<p><img src="docs/img/titulos/s-alcance-y-perfil-del-terreno.png" alt="Alcance y perfil del terreno" height="26"/></p>
+
+Las mismas cuentas que la app. Se carga la **antena** de cada nodo (ganancia, altura, cable, potencia);
+**Ver alcance** pinta la señal que le llegaría a uno de mano en 25 km alrededor, con el relieve, el monte y
+la ciudad; y **Perfil** muestra el corte del terreno entre la base y el nodo, con la línea de vista, la
+zona de Fresnel, el margen y si el enlace **pasa**. El relieve (SRTM) y el monte y la ciudad
+([calandria-datos](https://github.com/proto-hommer/calandria-datos)) se bajan solos la primera vez.
+
+<p align="center">
+  <img src="docs/img/ficha.png" alt="Ficha de un nodo con Medir señal" width="38%"/>
+  &nbsp;
+  <img src="docs/img/perfil.png" alt="Perfil del terreno entre la base y un nodo" width="55%"/>
+</p>
+
+<p><img src="docs/img/titulos/s-el-grupo-y-la-base.png" alt="El grupo y la base" height="26"/></p>
+
+La pestaña **Grupo** es la de la app: el QR y el link para que se sumen (con CalandriApp o la oficial),
+los canales y la radio, y unirse con un link, crear un grupo nuevo o cambiarle el nombre. Abajo, **la
+base**: su nombre, su rol, los saltos, la potencia, cada cuánto manda su posición y su ficha, y
+**reiniciarla**.
+
+<p align="center"><img src="docs/img/grupo.png" alt="La base y su configuración" width="50%"/></p>
+
+<p><img src="docs/img/titulos/s-el-bot.png" alt="El bot" height="26"/></p>
+
+Un modelo de IA que corre **en la PC** (con [Ollama](https://ollama.com), sin nube) y contesta por radio.
+Para cada lugar (privados, grupo, público) elegís si contesta **siempre**, **si lo nombran**, **solo
+pruebas de señal** o **nunca**. Las pruebas de señal son para quien estrena un nodo o cambia la antena:
+si escribe "probando", "test" o "¿me oyen?", el bot le contesta cómo lo oyó la base ("MC1B te oye
+directo: SNR 5,8 dB, RSSI −13 dBm"), sin IA. Además, **Preguntale al bot** (abajo a la izquierda) y la
+página del asistente son un chat con el modelo para dudas, que no sale por la radio.
+
+<p align="center">
+  <img src="docs/img/bot.png" alt="La configuración del bot" width="45%"/>
+  &nbsp;
+  <img src="docs/img/asistente.png" alt="La página del asistente" width="45%"/>
+</p>
+
+Cada respuesta por radio ocupa el aire de toda la zona, así que tiene topes: contesta corto (menos de 200
+bytes), una vez por persona cada 20 s, 6 por minuto y 2 en el público; nunca le contesta a un nodo con
+"bot" en el nombre (para que dos bots no se respondan para siempre) e ignora lo que el nodo tenía guardado
+al conectarse.
+
+<p><img src="docs/img/titulos/s-entrar-y-usuarios.png" alt="Entrar y usuarios" height="26"/></p>
+
+Desde la PC de la base se entra directo. Desde otro aparato, después de la intro:
+
+| Cómo entrás | Qué ves |
+|---|---|
+| **Sin usuario** | El cliente común: mensajes, mapa, nodos y grupo. Sin IA, sin cambiar la configuración y sin el QR del grupo (lleva su clave). |
+| **Cliente + bot** | Lo mismo, más el bot de IA. |
+| **Administra la base** | Como estar en la PC de la base. |
+
+El usuario **base** entra con la clave de `data/clave.txt`; los demás se agregan en **Bot → Usuarios**.
+Las contraseñas se guardan cifradas (PBKDF2).
+
+* * *
+
+<a id="descargar-e-instalar"></a>
+<p><img src="docs/img/titulos/descargar-e-instalar.png" alt="Descargar e instalar" width="100%"/></p>
+
+Hace falta una PC que quede prendida al lado del nodo, [Python](https://www.python.org/downloads/) 3.11
+o más nuevo, y (para el bot) [Ollama](https://ollama.com).
+
+<p><img src="docs/img/titulos/s-en-windows.png" alt="En Windows" height="26"/></p>
+
+1. Bajá el [ZIP](https://github.com/proto-hommer/calandria-base/archive/refs/heads/main.zip) y descomprimilo.
+2. En esa carpeta: `python -m venv .venv` y `.venv\Scripts\pip install -r requirements.txt`.
+3. Enchufá el nodo por USB y hacé doble clic en **`iniciar.bat`**. Se abre la página.
+4. La primera vez Windows pregunta si deja pasar a Python por la red: aceptá solo **redes privadas**.
+
+<p><img src="docs/img/titulos/s-en-una-mac.png" alt="En una Mac" height="26"/></p>
 
 1. Instalá **Python 3** desde https://www.python.org/downloads/ (el instalador oficial).
-2. Bajá este repo (botón verde **Code → Download ZIP**) y descomprimilo donde quieras.
+2. Bajá el [ZIP](https://github.com/proto-hommer/calandria-base/archive/refs/heads/main.zip) y descomprimilo.
 3. Si el nodo va por **Bluetooth**: emparejalo antes desde **Ajustes del Sistema → Bluetooth** (PIN 123456 o
-   el de su pantalla) y escribí su nombre (el que muestra la Mac, ej. `MC2B_1a2b`) en un archivo de texto
-   `nodo-bluetooth.txt` dentro de la carpeta. Si va por **USB**, no hace falta nada.
+   el de su pantalla) y escribí su nombre (el que muestra la Mac) en un archivo `nodo-bluetooth.txt` dentro
+   de la carpeta. Si va por **USB**, no hace falta nada.
 4. Doble clic en **`iniciar.command`**. La primera vez arma todo y tarda unos minutos.
-   - Si la Mac dice que "no se puede abrir porque es de un desarrollador no identificado": clic derecho →
-     **Abrir** → **Abrir**. Es una sola vez.
-   - Va a pedir permiso de **Bluetooth** para la Terminal (aceptá) y, para que entren otros aparatos,
-     permiso de **conexiones entrantes** (aceptá).
+   - Si dice que es "de un desarrollador no identificado": clic derecho → **Abrir** → **Abrir** (una sola vez).
+   - Aceptá el permiso de **Bluetooth** y el de **conexiones entrantes**.
 
-El bot de esa base puede usar el modelo de otra PC: en **Bot → Ollama** se pone su dirección (por ejemplo,
-la de la PC de casa en Tailscale, `http://100.x.y.z:11434`). En esa PC, Ollama tiene que aceptar conexiones
-de afuera (variable `OLLAMA_HOST=0.0.0.0`). También se puede instalar Ollama en la misma Mac: en una con
-chip Apple (M1 o más nueva) y 16 GB, `qwen3:8b` anda bien.
+<p><img src="docs/img/titulos/s-el-bot-y-ollama.png" alt="El bot y Ollama" height="26"/></p>
 
-### Desde el celular, en la WiFi de casa
+Bajá [Ollama](https://ollama.com) y el modelo: `ollama pull qwen3:8b` (unos 5 GB; con una placa de video de
+8 GB o una Mac con chip Apple y 16 GB contesta en menos de un segundo). Una segunda base puede usar el
+modelo de otra PC: en **Bot → Ollama** va su dirección (por ejemplo, la de la PC de casa en una red
+privada como Tailscale), y en esa PC Ollama tiene que aceptar conexiones de afuera (`OLLAMA_HOST=0.0.0.0`).
 
-Con `--lan` (lo que hace `iniciar.bat`) la página también se abre desde el celular u otra PC conectados a
-la misma WiFi. La ventana del programa muestra la dirección (algo como `http://192.168.1.19:8323`) y la
-**clave**, que también queda en `data/clave.txt`. La primera vez Windows pregunta si deja pasar a Python
-por la red: aceptá solo **redes privadas**. Desde la misma PC no pide clave.
+<p><img src="docs/img/titulos/s-desde-el-celular.png" alt="Desde el celular" height="26"/></p>
 
-No queda abierta a internet: para usarla desde afuera de casa hace falta algo más (ver *Lo que viene*).
+`iniciar` deja la página abierta para la misma WiFi: la ventana del programa muestra la dirección (algo
+como `http://192.168.1.19:8323`) y la clave de **base**. No queda abierta a internet.
+
+<p><img src="docs/img/titulos/s-opciones.png" alt="Opciones" height="26"/></p>
 
 | Opción | Qué hace |
 |---|---|
-| `--port COM3` | El puerto del nodo. Si no lo ponés, lo busca solo. |
-| `--ble MC1B_dac0` | Conectarse al nodo **por Bluetooth** en vez de USB (su nombre o dirección). El nodo tiene que estar emparejado con la PC (Configuración → Bluetooth, PIN 123456 o el de su pantalla). Mientras la PC lo tiene, el celular no se le puede conectar por Bluetooth. |
+| `--port COM3` | El puerto USB del nodo. Si no lo ponés, lo busca solo. |
+| `--ble NOMBRE` | El nodo **por Bluetooth** en vez de USB (su nombre o dirección; tiene que estar emparejado). Mientras la PC lo tiene, el celular no se le puede conectar por Bluetooth. |
+| `--lan` | Abre la página para los aparatos de la misma red (es lo que hace `iniciar`). |
 | `--http 8323` | El puerto de la página. |
 | `--db data/base.db` | Dónde guarda el historial. |
-| `--lan` | La abre también para el celular u otros aparatos de la WiFi de casa, con clave. |
 
-Mientras el programa tiene el USB, la app oficial o CalandriApp deberían poder seguir conectándose al mismo
-nodo por Bluetooth (falta confirmarlo con más nodos).
+* * *
 
-## En la página
-
-- **Chats:** el canal del grupo, el público y los privados. Doble clic en un mensaje para responderlo;
-  clic en el nombre de alguien para escribirle en privado. Cada mensaje tuyo muestra si llegó:
-  `·` enviado, `✓` otro nodo lo repitió, `✓✓` entregado (en privados), `!` no llegó.
-- **Nodos:** primero el grupo (los favoritos de la base, que es como CalandriApp marca a los del grupo, y
-  los que se oyen en el canal privado), después repetidores y otros. Con saltos, señal y batería; los del
-  grupo que no se oyen hace más de una hora (13 h los fijos) aparecen perdidos, con el anillo naranja.
-- El contador de bytes avisa cuando el mensaje no entra en un paquete (200 bytes; los acentos cuentan doble).
-
-- **Mapa:** los del grupo siempre; los ajenos, si se oyeron en la última media hora. Las herramientas son
-  las de la app: **TODO** (ver todos), **RAS** (rastros de 24 h), **MED** (lo medido de verdad: cada
-  paquete que llegó directo, pintado donde estaba el otro, de "al límite" a "fuerte") y **REP** (mostrar u
-  ocultar los ajenos). También se ven los waypoints que manda el grupo.
-- **Ficha del nodo:** tocando un nodo en el mapa o en la lista. Igual que en la app: oído, enlace con
-  barras y distancia desde la base; **Mensaje**, **Medir señal** (como el MK1: la ida y la vuelta con el
-  SNR de cada salto, el enlace y el salto más débil) y **Más** (batería, SNR, rastro, ★ favorito,
-  pedir datos, olvidar). **Ocultar 1 min** lo saca del mapa un minuto, para que no tape lo que querés
-  mostrar.
-- **Antena, alcance y perfil** (en "Más" de la ficha, como en la app): se carga la antena de cada nodo
-  (ganancia, altura, cable, potencia); **Ver alcance** pinta la cobertura con el relieve, el monte y la
-  ciudad (25 km alrededor), y **Perfil** muestra el corte del terreno entre la base y el nodo, con la línea
-  de vista, la zona de Fresnel, el margen y si el enlace pasa. Usa el relieve del SRTM y los datos de
-  [calandria-datos](https://github.com/proto-hommer/calandria-datos); se bajan solos y quedan en `data/`.
-- **Waypoints:** clic derecho en el mapa (o mantener apretado en el celular) para crear uno; lo ve todo
-  el grupo. Tocándolo se puede borrar.
-- **Mensajes rápidos:** los del nodo, arriba del cuadro de texto; se editan desde ahí.
-- **Grupo:** el QR y el link para sumar gente, los canales y la radio; unirse con un link, crear un grupo
-  nuevo o cambiarle el nombre (igual que la pestaña Grupo de la app). Y la base: su nombre, su rol, los
-  saltos, la potencia, cada cuánto manda su posición y su ficha, y **reiniciarla**. Clic en uno
-  para escribirle o ver su recorrido de las últimas 24 horas. Los mapas son de OpenStreetMap.
-- **Preguntale al bot:** abajo a la izquierda, un chat chico para dudas (LoRa, antenas, la app). No sale
-  por la radio: lo contesta el modelo de la PC. La charla queda solo en ese navegador.
-- **Bot:** se prende y se apaga desde la página. Para cada lugar (privados, grupo, público) elegís si
-  contesta **siempre**, **si lo nombran** o **nunca**. "Si lo nombran" es cuando el mensaje dice `bot`,
-  `ia:` o el nombre de la base, o cuando le responden a un mensaje del bot.
-
-## Entrar
-
-Desde la misma PC se entra directo, como administrador. Desde otro aparato, después de la intro aparece
-**Entrar**:
-
-- **Sin usuario** ("Entrar sin usuario"): el cliente común. Mensajes, mapa, nodos y grupo; sin el bot de
-  IA y sin cambiar nada de la configuración (ni el QR del grupo, que lleva su clave).
-- **Cliente + bot**: lo mismo, más el bot de IA.
-- **Administra la base**: como estar en la PC de la base. El usuario **base** entra con la clave de
-  `data/clave.txt`; los demás se agregan en **Bot → Usuarios**.
-
-Las contraseñas se guardan cifradas (PBKDF2) en `data/usuarios.json`. Ojo: "sin usuario" deja leer el
-chat del grupo y ver las posiciones a cualquiera que llegue a la página, así que conviene que la página
-no quede abierta a internet (alcanza con la WiFi de casa o una red privada como Tailscale).
-
-## El bot
-
-Necesita [Ollama](https://ollama.com) con un modelo bajado. Por defecto usa `qwen3:8b` (unos 5 GB; con una
-placa de video de 8 GB o más contesta en menos de un segundo):
+<a id="como-funciona"></a>
+<p><img src="docs/img/titulos/como-funciona.png" alt="Cómo funciona" width="100%"/></p>
 
 ```
-ollama pull qwen3:8b
+ nodo ──USB o Bluetooth──► Calandria Base (en la PC) ──► página web (PC, celular)
+                               │
+                               ├─ data/base.db: mensajes, posiciones, mediciones, waypoints
+                               ├─ data/dem y data/landcover: relieve, monte y ciudad (se bajan una vez)
+                               └─ el bot: le pregunta a Ollama (en esa PC o en otra)
 ```
 
-Cada respuesta ocupa la radio de toda la zona, así que el bot tiene topes:
+Python con la librería oficial [meshtastic](https://github.com/meshtastic/python), FastAPI y una página sin
+frameworks (Leaflet para el mapa). Las cuentas de alcance, perfil y cobertura son las de CalandriApp,
+pasadas a Python con numpy.
 
-- contesta corto: una o dos oraciones, menos de 200 bytes, sin listas ni emojis;
-- una respuesta por persona cada 20 segundos, 6 por minuto en total y 1 por minuto en el canal público;
-- nunca le contesta a un nodo con "bot" en el nombre, para que dos bots no se respondan para siempre;
-- ignora lo que llega en los primeros 30 segundos de conexión (el nodo pasa mensajes viejos que tenía
-  guardados).
+<a id="privacidad"></a>
+<p><img src="docs/img/titulos/privacidad.png" alt="Privacidad" width="100%"/></p>
 
-Mientras está prendido, deja el modelo cargado en la placa de video para no tardar un minuto en el
-primer mensaje. La configuración queda en `data/bot.json`.
+- **Todo queda en la PC de la base.** Sin cuentas en ningún servicio, sin nube. Lo único que sale a
+  internet es la descarga de mapas, relieve y monte y ciudad (sin datos tuyos).
+- La clave del grupo nunca llega a la página salvo para quien administra (el QR).
+- "Sin usuario" deja leer el chat del grupo y ver las posiciones a quien llegue a la página: por eso no
+  queda abierta a internet. Para entrar desde afuera, una red privada como Tailscale.
+- El bot no ve el mapa ni los mensajes de nadie más que la conversación en la que contesta.
 
-## Lo que viene
+<a id="lo-que-viene"></a>
+<p><img src="docs/img/titulos/lo-que-viene.png" alt="Lo que viene" width="100%"/></p>
 
 - Varias bases en la misma página (por ejemplo, una en casa y otra en el trabajo).
+- Configurar y reiniciar a distancia los otros nodos del grupo (con administración remota de Meshtastic).
 
-## Datos
+<a id="la-familia-calandria"></a>
+<p><img src="docs/img/titulos/la-familia-calandria.png" alt="La familia Calandria" width="100%"/></p>
+
+| Proyecto | Qué es | Última versión |
+|---|---|---|
+| [**CalandriApp**](https://github.com/proto-hommer/calandriapp) | La app Android. Anda con **cualquier** nodo Meshtastic con Bluetooth. | [![app](https://img.shields.io/github/v/release/proto-hommer/calandriapp?label=&color=2ea44f)](https://github.com/proto-hommer/calandriapp/releases/latest) |
+| [**Calandria MK1 epaper**](https://github.com/proto-hommer/calandria-mk1-epaper) | Un nodo de bolsillo con pantalla e-paper, hecho a mano, y su firmware. | [![mk1](https://img.shields.io/github/v/release/proto-hommer/calandria-mk1-epaper?label=&color=ff7a2f)](https://github.com/proto-hommer/calandria-mk1-epaper/releases/latest) |
+| **Calandria Base** (este repo) | El cliente web para un nodo fijo conectado a una PC, con bot de IA. | 0.1 alpha |
+| [**Calandria Flasher**](https://github.com/proto-hommer/calandria-flasher) | Una página web para instalarle el firmware al MK1 por USB. | [abrir](https://proto-hommer.github.io/calandria-flasher/) |
+| [**calandria-datos**](https://github.com/proto-hommer/calandria-datos) | Los datos de monte y ciudad para calcular el alcance. | — |
+
+<a id="creditos"></a>
+<p><img src="docs/img/titulos/creditos-marcas-y-licencias.png" alt="Créditos, marcas y licencias" width="100%"/></p>
 
 - Relieve: SRTM, cortesía del U.S. Geological Survey (Terrain Tiles, AWS Open Data).
 - Monte y ciudad: © ESA WorldCover 2021 y altura de copas ETH (Lang et al. 2023), CC BY 4.0, datos
   Copernicus Sentinel modificados.
-- Mapas: © colaboradores de OpenStreetMap.
+- Mapas: © colaboradores de OpenStreetMap. Leaflet (BSD-2). QR: qrcodejs (MIT). Letra: Barlow (SIL OFL).
+- Meshtastic® es una marca registrada de Meshtastic LLC. Este proyecto no está afiliado ni respaldado por
+  Meshtastic LLC.
 
-## Licencia
+<a id="licencia"></a>
+<p><img src="docs/img/titulos/licencia.png" alt="Licencia" width="100%"/></p>
 
-GPL-3.0. Usa la librería [meshtastic](https://github.com/meshtastic/python) (GPL-3.0).
+GPL-3.0, igual que la librería [meshtastic](https://github.com/meshtastic/python) que usa. Ver [LICENSE](LICENSE).
