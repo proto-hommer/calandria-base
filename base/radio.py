@@ -126,17 +126,22 @@ class Radio:
     def _ble_rssi_loop(self, iface):
         """La señal del Bluetooth con el nodo, cada 4 s, para saber hasta dónde se puede alejar.
         Solo en Mac: CoreBluetooth la da con el enlace abierto; en Windows y Linux no hay cómo."""
-        try:
-            delegate = getattr(getattr(iface.client.bleak_client, "_backend", None), "_delegate", None)
-        except Exception:
-            delegate = None
-        if delegate is None or not hasattr(delegate, "read_rssi"):
+        backend = getattr(getattr(getattr(iface, "client", None), "bleak_client", None), "_backend", None)
+        if not hasattr(backend, "get_rssi"):
+            log.info("Señal del Bluetooth: este sistema no la da (%s)", type(backend).__name__)
             return
+        said = False
         while iface is self.iface and self.connected:
             try:
-                v = int(iface.client.async_await(delegate.read_rssi(), timeout=5))
-            except Exception:
+                v = int(iface.client.async_await(backend.get_rssi(), timeout=5))
+                if not said:
+                    log.info("Señal del Bluetooth: %d dBm", v)
+                    said = True
+            except Exception as e:
                 v = None
+                if not said:
+                    log.warning("Señal del Bluetooth: no se pudo leer (%r)", e)
+                    said = True
             if v != self.ble_rssi:
                 self.ble_rssi = v
                 self.emit({"type": "ble", "rssi": v})

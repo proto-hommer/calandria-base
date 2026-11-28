@@ -59,7 +59,10 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
         who = auth.who(host, request.cookies.get(COOKIE))
         request.state.who = who
         if path in OPEN or (who and allowed(who[1], request.method, path)):
-            return await call_next(request)
+            r = await call_next(request)
+            if path == "/" or path.startswith("/static/"):
+                r.headers["Cache-Control"] = "no-cache"  # que el navegador no se quede con la versión vieja
+            return r
         if who:
             return JSONResponse({"detail": "Para esto hace falta entrar con un usuario que administre la base"}, 403) \
                 if path.startswith("/api/") else RedirectResponse("/", 303)
