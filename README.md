@@ -9,6 +9,9 @@ la PC, queda conectado al nodo por USB y te da una página con el **chat** (grup
 > **Estado:** alpha. Chat, nodos, mapa con recorridos y un bot de IA local
 > (con [Ollama](https://ollama.com)) que contesta en la red.
 
+Se ve y se lee igual que CalandriApp: los mismos colores (cian = la base, naranja = lo que pide atención,
+violeta = ajenos que repiten), las mismas formas de nodo, las barras de señal y el mapa oscuro.
+
 ## Cómo funciona
 
 ```
@@ -57,11 +60,13 @@ nodo por Bluetooth (falta confirmarlo con más nodos).
 - **Chats:** el canal del grupo, el público y los privados. Doble clic en un mensaje para responderlo;
   clic en el nombre de alguien para escribirle en privado. Cada mensaje tuyo muestra si llegó:
   `·` enviado, `✓` otro nodo lo repitió, `✓✓` entregado (en privados), `!` no llegó.
-- **Nodos:** todos los que oyó la base, del más reciente al más viejo, con saltos, señal y batería.
-  Los que no se oyen hace más de 2 horas aparecen apagados.
+- **Nodos:** primero el grupo (los favoritos de la base, que es como CalandriApp marca a los del grupo, y
+  los que se oyen en el canal privado), después repetidores y otros. Con saltos, señal y batería; los del
+  grupo que no se oyen hace más de una hora (13 h los fijos) aparecen perdidos, con el anillo naranja.
 - El contador de bytes avisa cuando el mensaje no entra en un paquete (200 bytes; los acentos cuentan doble).
 
-- **Mapa:** los nodos con posición (los que no se oyen hace más de 2 horas, solo si los pedís). Clic en uno
+- **Mapa:** los del grupo siempre; los ajenos, solo si se oyeron en la última media hora (con **Todo**,
+  todos). Clic en uno
   para escribirle o ver su recorrido de las últimas 24 horas. Los mapas son de OpenStreetMap.
 - **Bot:** se prende y se apaga desde la página. Para cada lugar (privados, grupo, público) elegís si
   contesta **siempre**, **si lo nombran** o **nunca**. "Si lo nombran" es cuando el mensaje dice `bot`,

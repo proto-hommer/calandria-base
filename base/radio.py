@@ -122,8 +122,13 @@ class Radio:
 
     def nodes(self) -> list[dict]:
         if self.iface and self.iface.nodes:
-            return [node_view(n) for n in self.iface.nodes.values()]
-        return self.store.saved_nodes()
+            out = [node_view(n) for n in self.iface.nodes.values()]
+        else:
+            out = self.store.saved_nodes()
+        members = self.store.members()
+        for n in out:
+            n["member"] = n["num"] in members or n["favorite"] or n["num"] == self.me
+        return out
 
     # --- eventos ---
 
@@ -139,6 +144,7 @@ class Radio:
             return
         v = node_view(node)
         self.store.save_node(v)
+        v["member"] = v["num"] in self.store.members() or v["favorite"] or v["num"] == self.me
         self.emit({"type": "node", "node": v})
 
     def _on_receive(self, packet=None, interface=None):
@@ -147,6 +153,12 @@ class Radio:
         d = packet.get("decoded") or {}
         port = d.get("portnum")
         frm, to = packet.get("from"), packet.get("to", BROADCAST)
+        # Del grupo = favorito en la base (CalandriApp marca así a los del grupo) o se lo oyó hablar a todos por
+        # el canal privado (índice 0): los ajenos no tienen su clave.
+        if d and to == BROADCAST and packet.get("channel", 0) == 0 and frm != self.me and self.store.add_member(frm):
+            n = (self.iface.nodesByNum or {}).get(frm)
+            if n:
+                self._on_node(node=n, interface=self.iface)
         if port == "TEXT_MESSAGE_APP":
             text = d.get("text")
             if text is None:

@@ -37,6 +37,11 @@ CREATE TABLE IF NOT EXISTS positions (
     PRIMARY KEY (node, ts)
 );
 
+CREATE TABLE IF NOT EXISTS members (
+    num   INTEGER PRIMARY KEY,       -- nodos oídos en el canal privado del grupo (índice 0)
+    since REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS nodes (
     num     INTEGER PRIMARY KEY,
     data    TEXT NOT NULL,
@@ -134,6 +139,16 @@ class Store:
                 "SELECT ts, lat, lon, alt FROM positions WHERE node = ? AND ts >= ? ORDER BY ts", (node, since)
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def add_member(self, num: int) -> bool:
+        with self.lock:
+            cur = self.db.execute("INSERT OR IGNORE INTO members VALUES (?, ?)", (num, time.time()))
+            self.db.commit()
+        return cur.rowcount > 0
+
+    def members(self) -> set[int]:
+        with self.lock:
+            return {r["num"] for r in self.db.execute("SELECT num FROM members").fetchall()}
 
     def save_node(self, node: dict):
         with self.lock:

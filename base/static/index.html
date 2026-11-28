@@ -1,55 +1,78 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-theme="night">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Calandria Base</title>
+<script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "night"; } catch {}</script>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<!-- Mapa oscuro de la app (MapScreen.neutralDarkFilter): invierte el brillo y lo deja en grises fríos. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="darkmap" color-interpolation-filters="sRGB">
+  <feColorMatrix type="matrix" values="-0.2392 -0.4696 -0.0912 0 0.7765  -0.2512 -0.4931 -0.0958 0 0.8204  -0.2691 -0.5283 -0.1026 0 0.8882  0 0 0 1 0"/>
+</filter></svg>
+
 <header class="top">
-  <div class="brand">Calandria <b>Base</b></div>
-  <div class="me" id="me">—</div>
-  <nav class="views"><button class="view active" data-view="chat">Chat</button><button class="view" data-view="map">Mapa</button><button class="view" data-view="bot">Bot <span class="botdot" id="botDot"></span></button></nav>
-  <div class="conn" id="conn"><span class="dot"></span><span id="connText">conectando…</span></div>
+  <div class="node">
+    <div class="short" id="meShort">—</div>
+    <div class="state" id="conn"><span class="dot"></span><span class="label" id="connText">conectando</span></div>
+  </div>
+  <nav class="views">
+    <button class="view active" data-view="chat">Mensajes</button>
+    <button class="view" data-view="map">Mapa</button>
+    <button class="view" data-view="bot">Bot <span class="botdot" id="botDot"></span></button>
+  </nav>
+  <div class="stats">
+    <div class="stat"><div class="label">Grupo</div><div class="v" id="stGroup">—</div></div>
+    <div class="stat"><div class="label">Miemb.</div><div class="v" id="stMembers">0</div></div>
+    <div class="stat"><div class="label">Rep</div><div class="v" id="stRelays">0</div></div>
+  </div>
+  <button class="theme label" id="themeBtn" title="Apariencia">Noche</button>
 </header>
 
 <main class="layout" id="layout">
   <aside class="side">
     <nav class="tabs">
-      <button class="tab active" data-tab="chats">Chats</button>
+      <button class="tab active" data-tab="chats">Mensajes</button>
       <button class="tab" data-tab="nodes">Nodos <span class="count" id="nodeCount"></span></button>
     </nav>
     <section class="pane" id="pane-chats"><ul class="list" id="convList"></ul></section>
     <section class="pane hidden" id="pane-nodes">
-      <input class="search" id="nodeSearch" type="search" placeholder="Buscar nodo…">
-      <ul class="list" id="nodeList"></ul>
+      <input class="search" id="nodeSearch" type="search" placeholder="Buscar nodo">
+      <div id="nodeList"></div>
     </section>
   </aside>
 
   <section class="chat" id="chat">
     <div class="chat-head">
       <button class="back" id="back" aria-label="Volver">‹</button>
-      <div><div class="chat-title" id="chatTitle">Elegí una conversación</div>
-        <div class="chat-sub" id="chatSub"></div></div>
+      <div><div class="chat-title" id="chatTitle">Mensajes</div><div class="label" id="chatSub">Elegí una conversación</div></div>
     </div>
     <div class="msgs" id="msgs"></div>
-    <div class="reply hidden" id="replyBar"><span id="replyText"></span><button id="replyCancel">✕</button></div>
+    <div class="reply hidden" id="replyBar"><span class="bar"></span>
+      <div class="body"><div class="label" id="replyWho"></div><div class="r" id="replyText"></div></div>
+      <button id="replyCancel" aria-label="No responder">✕</button></div>
     <form class="composer" id="composer">
-      <textarea id="input" rows="1" placeholder="Escribí un mensaje…" disabled></textarea>
-      <span class="bytes" id="bytes"></span>
-      <button type="submit" id="sendBtn" disabled>Enviar</button>
+      <div class="field">
+        <textarea id="input" rows="1" placeholder="Mensaje" disabled></textarea>
+        <span class="bytes" id="bytes"></span>
+      </div>
+      <button type="submit" class="send" id="sendBtn" disabled aria-label="Enviar">
+        <svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 11 L19 3 L13 19 L11 12 Z" fill="none" stroke-width="2" stroke-linejoin="round"/></svg>
+      </button>
     </form>
   </section>
 
   <section class="mapview hidden" id="mapView">
     <div id="map"></div>
     <div class="maptools">
-      <label><input type="checkbox" id="showStale"> Mostrar los que no se oyen hace más de 2 h</label>
-      <button id="fitBtn">Centrar</button>
-      <button class="hidden" id="trackClear">Quitar recorrido</button>
+      <button class="tool" id="allBtn" title="Mostrar también los que no se oyen hace rato">Todo</button>
+      <button class="tool" id="fitBtn" title="Centrar en los nodos">Ver</button>
+      <button class="tool hidden" id="trackClear" title="Quitar el recorrido">Rec ✕</button>
     </div>
+    <div class="legend" id="legend"></div>
   </section>
 
   <section class="botview hidden" id="botView">
@@ -59,12 +82,12 @@
         de la zona, así que va con topes.</p>
       <label class="switch"><input type="checkbox" id="botOn"> <span>Bot prendido</span></label>
       <div class="grid">
-        <label>Mensajes privados<select data-k="dm"></select></label>
-        <label>Canal del grupo<select data-k="group"></select></label>
-        <label>Canal público<select data-k="public"></select></label>
-        <label>Modelo<input id="botModel" type="text"></label>
-        <label>Una respuesta por persona cada (s)<input data-n="per_sender_s" type="number" min="0"></label>
-        <label>Máximo de respuestas por minuto<input data-n="per_minute" type="number" min="1"></label>
+        <label><span class="label">Mensajes privados</span><select data-k="dm"></select></label>
+        <label><span class="label">Canal del grupo</span><select data-k="group"></select></label>
+        <label><span class="label">Canal público</span><select data-k="public"></select></label>
+        <label><span class="label">Modelo</span><input id="botModel" type="text"></label>
+        <label><span class="label">Por persona, cada (s)</span><input data-n="per_sender_s" type="number" min="0"></label>
+        <label><span class="label">Máximo por minuto</span><input data-n="per_minute" type="number" min="1"></label>
       </div>
       <p class="muted"><b>Pruebas de señal</b>: si alguien escribe "probando", "prueba", "test", "me oyen?"… el bot le
         contesta cómo lo oyó la base (directo con SNR y RSSI, o a cuántos saltos), sin IA. Pasa en cualquier modo menos
