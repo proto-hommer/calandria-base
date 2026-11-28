@@ -538,4 +538,46 @@ async function init() {
   connectWs();
   setInterval(() => { renderNodes(); renderTop(); renderMap(); }, 60000);
 }
+// --- panel "Preguntale al bot": charla con el modelo de la PC, sin la radio. Queda en este navegador. ---
+const ASK = { history: lsGet("askHistory", []), busy: false };
+function renderAsk() {
+  const box = $("askMsgs");
+  box.querySelectorAll(".ask-msg").forEach((e) => e.remove());
+  for (const m of ASK.history) box.append(el("div", "ask-msg" + (m.role === "user" ? " me" : ""), m.content));
+  if (ASK.busy) box.append(el("div", "ask-msg wait", "pensando…"));
+  box.scrollTop = box.scrollHeight;
+}
+function toggleAsk(open) {
+  const body = $("askBody");
+  const show = open ?? body.classList.contains("hidden");
+  body.classList.toggle("hidden", !show);
+  $("askArrow").textContent = show ? "▾" : "▴";
+  $("askToggle").setAttribute("aria-expanded", show);
+  lsSet("askOpen", show);
+  if (show) { renderAsk(); $("askInput").focus(); }
+}
+$("askToggle").onclick = () => toggleAsk();
+$("askClear").onclick = () => { ASK.history = []; lsSet("askHistory", []); renderAsk(); };
+$("askForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const q = $("askInput").value.trim();
+  if (!q || ASK.busy) return;
+  ASK.history.push({ role: "user", content: q });
+  $("askInput").value = ""; ASK.busy = true; renderAsk();
+  try {
+    const r = await api("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: ASK.history.slice(-10) }) });
+    ASK.history.push({ role: "assistant", content: r.answer });
+  } catch (err) {
+    ASK.history.pop();
+    $("askInput").value = q;
+    ASK.busy = false; renderAsk();
+    $("askMsgs").append(el("div", "ask-msg err", "✗ " + err.message));
+    return;
+  }
+  ASK.history = ASK.history.slice(-20); lsSet("askHistory", ASK.history);
+  ASK.busy = false; renderAsk();
+};
+if (lsGet("askOpen", false)) toggleAsk(true);
+
 init();

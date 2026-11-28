@@ -3,16 +3,23 @@ import asyncio
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from urllib.parse import parse_qs
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .auth import COOKIE, LOGIN_PAGE, Auth
 from .bot import Bot
 from .radio import Radio
 from .store import Store
 
 STATIC = Path(__file__).parent / "static"
+
+
+class AskBody(BaseModel):
+    messages: list[dict]
 
 
 class SendBody(BaseModel):
@@ -21,10 +28,35 @@ class SendBody(BaseModel):
     replyId: int | None = None
 
 
-def create_app(store: Store, radio: Radio, bot: Bot) -> FastAPI:
+def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth) -> FastAPI:
     app = FastAPI(title="Calandria Base", docs_url=None, redoc_url=None)
     clients: set[asyncio.Queue] = set()
     loop: dict = {}
+    OPEN = {"/login", "/static/style.css"}
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        host = request.client.host if request.client else None
+        if request.url.path in OPEN or auth.ok(host, request.cookies.get(COOKIE)):
+            return await call_next(request)
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"detail": "Falta la clave"}, 401)
+        return RedirectResponse("/login", 303)
+
+    @app.get("/login")
+    def login_page(error: str = ""):
+        msg = '<p class="err">Esa clave no es.</p>' if error else ""
+        return HTMLResponse(LOGIN_PAGE.replace("{error}", msg))
+
+    @app.post("/login")
+    async def login(request: Request):
+        typed = (parse_qs((await request.body()).decode("utf-8", "ignore")).get("clave") or [""])[0]
+        if not auth.check(typed):
+            await asyncio.sleep(1)  # frena a quien prueba claves de a montones
+            return RedirectResponse("/login?error=1", 303)
+        r = RedirectResponse("/", 303)
+        r.set_cookie(COOKIE, auth.token, max_age=90 * 86400, httponly=True, samesite="strict")
+        return r
 
     @app.on_event("startup")
     async def _startup():
@@ -77,8 +109,21 @@ def create_app(store: Store, radio: Radio, bot: Bot) -> FastAPI:
         except (ValueError, TypeError) as e:
             raise HTTPException(400, str(e))
 
+    @app.post("/api/ask")
+    def ask(body: AskBody, request: Request):
+        """El panel "Preguntale al bot": charla con el modelo, sin pasar por la radio."""
+        try:
+            return {"answer": bot.ask_web(body.messages, request.client.host if request.client else "?")}
+        except ValueError as e:
+            raise HTTPException(429 if "seguido" in str(e) else 400, str(e))
+        except Exception as e:
+            raise HTTPException(503, f"El modelo no responde ({e})")
+
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
+        if not auth.ok(sock.client.host if sock.client else None, sock.cookies.get(COOKIE)):
+            await sock.close(code=4401)
+            return
         await sock.accept()
         q: asyncio.Queue = asyncio.Queue()
         clients.add(q)

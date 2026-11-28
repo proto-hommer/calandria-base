@@ -22,8 +22,8 @@ violeta = ajenos que repiten), las mismas formas de nodo, las barras de señal y
 ```
 
 - **Todo queda en tu PC.** No hay cuentas, ni nube, ni nada que salga a internet.
-- La página escucha **solo en esta PC** (`127.0.0.1`). Abrirla desde el celular en la red de casa es una
-  etapa que viene, con contraseña.
+- La página escucha **solo en esta PC**, salvo que la arranques con `--lan` (ver abajo): ahí la abren los
+  aparatos de tu WiFi, con clave.
 - Las claves de los canales nunca llegan a la página.
 - Funciona con **cualquier** nodo Meshtastic por USB, no solo con los Calandria.
 
@@ -44,13 +44,24 @@ Enchufá el nodo por USB y arrancalo:
 .venv\Scripts\python -m base
 ```
 
-o con doble clic en `iniciar.bat`. Después abrí **http://localhost:8323**.
+o con doble clic en `iniciar.bat`, que además la deja abierta para el celular. Después abrí
+**http://localhost:8323**. Al arrancar se ve una intro corta, la misma de CalandriApp (un toque la saltea).
+
+### Desde el celular, en la WiFi de casa
+
+Con `--lan` (lo que hace `iniciar.bat`) la página también se abre desde el celular u otra PC conectados a
+la misma WiFi. La ventana del programa muestra la dirección (algo como `http://192.168.1.19:8323`) y la
+**clave**, que también queda en `data/clave.txt`. La primera vez Windows pregunta si deja pasar a Python
+por la red: aceptá solo **redes privadas**. Desde la misma PC no pide clave.
+
+No queda abierta a internet: para usarla desde afuera de casa hace falta algo más (ver *Lo que viene*).
 
 | Opción | Qué hace |
 |---|---|
 | `--port COM3` | El puerto del nodo. Si no lo ponés, lo busca solo. |
 | `--http 8323` | El puerto de la página. |
 | `--db data/base.db` | Dónde guarda el historial. |
+| `--lan` | La abre también para el celular u otros aparatos de la WiFi de casa, con clave. |
 
 Mientras el programa tiene el USB, la app oficial o CalandriApp deberían poder seguir conectándose al mismo
 nodo por Bluetooth (falta confirmarlo con más nodos).
@@ -68,6 +79,8 @@ nodo por Bluetooth (falta confirmarlo con más nodos).
 - **Mapa:** los del grupo siempre; los ajenos, solo si se oyeron en la última media hora (con **Todo**,
   todos). Clic en uno
   para escribirle o ver su recorrido de las últimas 24 horas. Los mapas son de OpenStreetMap.
+- **Preguntale al bot:** abajo a la izquierda, un chat chico para dudas (LoRa, antenas, la app). No sale
+  por la radio: lo contesta el modelo de la PC. La charla queda solo en ese navegador.
 - **Bot:** se prende y se apaga desde la página. Para cada lugar (privados, grupo, público) elegís si
   contesta **siempre**, **si lo nombran** o **nunca**. "Si lo nombran" es cuando el mensaje dice `bot`,
   `ia:` o el nombre de la base, o cuando le responden a un mensaje del bot.
@@ -91,6 +104,10 @@ Cada respuesta ocupa la radio de toda la zona, así que el bot tiene topes:
 
 Mientras está prendido, deja el modelo cargado en la placa de video para no tardar un minuto en el
 primer mensaje. La configuración queda en `data/bot.json`.
+
+## Lo que viene
+
+- Abrirla desde afuera de casa, y que otros (con internet) puedan usar el bot desde la web.
 
 ## Licencia
 

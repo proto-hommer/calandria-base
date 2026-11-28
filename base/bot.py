@@ -37,7 +37,7 @@ SYSTEM = (
     "Cada mensaje tuyo ocupa la radio de toda la zona, así que respondés en español rioplatense, en UNA o DOS "
     "oraciones cortas, como máximo 180 caracteres, sin listas, sin markdown y sin emojis. "
     "Si no sabés algo, decilo. No inventes datos de nodos, posiciones ni personas. "
-    "Estás en: {where}. Te escribe: {who}."
+    "Estás en: {where}. Te escribe: {who}. "
 )
 
 
@@ -55,6 +55,28 @@ def plain(text: str) -> str:
     """Minúsculas y sin acentos, para buscar palabras."""
     t = unicodedata.normalize("NFKD", text.lower())
     return "".join(c for c in t if not unicodedata.combining(c))
+
+
+# Lo básico que el modelo tiene que saber bien (los modelos chicos inventan marcas y números si no).
+FACTS = (
+    "Datos ciertos: en Argentina Meshtastic usa la región ANZ (915 a 928 MHz), sin licencia. "
+    "Para una red mesh conviene una antena OMNIDIRECCIONAL de 915 MHz (por ejemplo una de fibra de vidrio de "
+    "3 a 6 dBi); las direccionales (Yagi, panel) solo sirven para un enlace fijo entre dos puntos. "
+    "Lo que más suma alcance es la altura y tener vista despejada, no la potencia. Cable coaxial lo más corto "
+    "posible y de baja pérdida (LMR-400 o similar); los conectores suelen ser SMA o N. Nunca transmitir sin "
+    "antena: puede quemar la radio. Un nodo fijo en un techo o cerro conviene en rol ROUTER o CLIENT_BASE. "
+    "Un mensaje da como máximo 3 saltos por defecto (hasta 7). SNR positivo es buena señal; debajo de -15 dB "
+    "está al límite. RSSI de -60 dBm es muy fuerte y -120 dBm al límite. "
+    "Calandria: CalandriApp es la app Android (anda con cualquier nodo Meshtastic por Bluetooth); el Calandria "
+    "MK1 es un nodo de bolsillo con pantalla e-paper y perilla; Calandria Base es este cliente web. "
+    "Si no estás seguro de un modelo o marca, no lo nombres."
+)
+
+WEB_SYSTEM = (
+    "Sos el asistente de Calandria Base, el cliente web de un nodo de una red Meshtastic (LoRa) en Argentina. "
+    "Respondé en español rioplatense, claro y corto (hasta cinco oraciones), sin markdown pesado. "
+    "Si no sabés algo, decilo; no inventes datos de nodos, posiciones ni personas. " + FACTS
+)
 
 
 def is_test(text: str) -> bool:
@@ -103,6 +125,7 @@ class Bot:
         self.sent: deque = deque()          # horas de las respuestas del último minuto
         self.sent_public: deque = deque()
         self.status = {"last": None, "error": None, "answered": 0}
+        self.web_asks: dict[str, deque] = {}
         radio.on_text.append(self._on_text)
         threading.Thread(target=self._worker, name="bot", daemon=True).start()
         threading.Thread(target=self._keep_loaded, name="bot-warm", daemon=True).start()
@@ -217,7 +240,7 @@ class Bot:
         who = nodes.get(m["from_num"], {}).get("long") or f"el nodo {m['from_num']:x}"
         where = {"dm": "un mensaje privado", "group": "el canal privado del grupo",
                  "public": "el canal público, que lee cualquiera"}[place]
-        msgs = [{"role": "system", "content": SYSTEM.format(name=me.get("long") or "la base", where=where, who=who)}]
+        msgs = [{"role": "system", "content": SYSTEM.format(name=me.get("long") or "la base", where=where, who=who) + FACTS}]
         for prev in self.store.recent(m["conv"], self.cfg["history"] + 1):
             if prev["id"] == m["id"]:
                 continue
@@ -229,9 +252,28 @@ class Bot:
         msgs.append({"role": "user", "content": m["text"]})
         return self._chat(msgs)
 
-    def _chat(self, msgs: list[dict]) -> str:
+    def ask_web(self, history: list[dict], who: str) -> str:
+        """Pregunta del panel web: sin la radio, así que puede ser un poco más larga. 10 por minuto por aparato."""
+        now = time.time()
+        dq = self.web_asks.setdefault(who, deque())
+        while dq and now - dq[0] > 60:
+            dq.popleft()
+        if len(dq) >= 10:
+            raise ValueError("Muy seguido: esperá un minuto")
+        msgs = [{"role": "system", "content": WEB_SYSTEM}]
+        for m in history[-10:]:
+            role = m.get("role")
+            text = str(m.get("content", ""))[:1000].strip()
+            if role in ("user", "assistant") and text:
+                msgs.append({"role": role, "content": text})
+        if len(msgs) < 2 or msgs[-1]["role"] != "user":
+            raise ValueError("Falta la pregunta")
+        dq.append(now)
+        return self._chat(msgs, max_tokens=400)
+
+    def _chat(self, msgs: list[dict], max_tokens: int = 120) -> str:
         body = json.dumps({"model": self.cfg["model"], "messages": msgs, "stream": False, "think": False,
-                           "keep_alive": -1, "options": {"num_predict": 120, "temperature": 0.6}}).encode()
+                           "keep_alive": -1, "options": {"num_predict": max_tokens, "temperature": 0.6}}).encode()
         req = urllib.request.Request(self.cfg["ollama"] + "/api/chat", body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=180) as r:
             return json.load(r)["message"]["content"].strip()

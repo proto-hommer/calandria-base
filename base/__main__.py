@@ -5,7 +5,10 @@ from pathlib import Path
 
 import uvicorn
 
+import socket
+
 from .app import create_app
+from .auth import Auth, load_password
 from .bot import Bot
 from .radio import Radio
 from .store import Store
@@ -17,6 +20,8 @@ def main():
     ap.add_argument("--http", type=int, default=8323, help="puerto de la página (8323)")
     ap.add_argument("--host", default="127.0.0.1",
                     help="dónde escucha: 127.0.0.1 = solo esta PC (por defecto)")
+    ap.add_argument("--lan", action="store_true",
+                    help="abrirla también desde el celular u otra PC de la red de casa (pide clave)")
     ap.add_argument("--db", default="data/base.db", help="base de datos (data/base.db)")
     a = ap.parse_args()
 
@@ -25,8 +30,29 @@ def main():
     store = Store(Path(a.db))
     radio = Radio(store, a.port)
     bot = Bot(store, radio, Path(a.db).parent / "bot.json")
-    print(f"Calandria Base: http://{'localhost' if a.host == '127.0.0.1' else a.host}:{a.http}")
-    uvicorn.run(create_app(store, radio, bot), host=a.host, port=a.http, log_level="warning")
+    host, password = a.host, None
+    if a.lan or host not in ("127.0.0.1", "localhost"):
+        host = "0.0.0.0" if a.lan else host
+        password = load_password(Path(a.db).parent / "clave.txt")
+    print(f"Calandria Base en esta PC: http://localhost:{a.http}")
+    if password:
+        for ip in lan_ips():
+            print(f"  desde el celular (misma WiFi): http://{ip}:{a.http}")
+        print(f"  clave: {password}   (está en {Path(a.db).parent / 'clave.txt'})")
+    uvicorn.run(create_app(store, radio, bot, Auth(password)), host=host, port=a.http, log_level="warning")
+
+
+def lan_ips() -> list[str]:
+    """Las direcciones de esta PC en la red de casa (las privadas)."""
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip.startswith(("192.168.", "10.")) or (ip.startswith("172.") and 16 <= int(ip.split(".")[1]) <= 31):
+                ips.add(ip)
+    except OSError:
+        pass
+    return sorted(ips)
 
 
 if __name__ == "__main__":

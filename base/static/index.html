@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Calandria Base</title>
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") || "night"; } catch {}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow&display=swap">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -42,6 +44,19 @@
     <section class="pane hidden" id="pane-nodes">
       <input class="search" id="nodeSearch" type="search" placeholder="Buscar nodo">
       <div id="nodeList"></div>
+    </section>
+    <section class="ask" id="ask">
+      <button class="ask-head" id="askToggle" aria-expanded="false">
+        <span class="label">Preguntale al bot</span><span class="label" id="askArrow">▴</span></button>
+      <div class="ask-body hidden" id="askBody">
+        <div class="ask-msgs" id="askMsgs"><div class="ask-hint">Dudas cortas sobre LoRa, Meshtastic, antenas o la app.
+          Esto no sale por la radio: lo contesta el modelo de esta PC.</div></div>
+        <form class="ask-form" id="askForm">
+          <input id="askInput" type="text" maxlength="1000" placeholder="Tu pregunta" autocomplete="off">
+          <button class="btn primary" type="submit" id="askSend">Preguntar</button>
+        </form>
+        <button class="ask-clear label" id="askClear" type="button">Borrar charla</button>
+      </div>
     </section>
   </aside>
 
@@ -100,5 +115,6 @@
 </main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/intro.js"></script>
 </body>
 </html>
