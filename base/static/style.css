@@ -38,7 +38,8 @@ svg { display: block; flex: none; }
 /* --- barra de arriba, como la de la app: nodo, estado y datos del grupo --- */
 .top { display: flex; align-items: center; gap: 20px; padding: 8px 16px; background: var(--bg);
   border-bottom: 1px solid var(--line); }
-.node { min-width: 0; }
+.node { min-width: 0; cursor: pointer; }
+.node .caret { font-size: 14px; color: var(--me); }
 .node .short { font: 700 22px/26px var(--mono); color: var(--me); white-space: nowrap; }
 .node .state { display: flex; align-items: center; gap: 6px; }
 .node .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--attn); }
@@ -336,6 +337,8 @@ pre.chs { font: 500 12px/18px var(--mono); white-space: pre-wrap; margin: 0; }
 .linklist { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .linkrow { text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface-hi); }
 .linkrow:hover { border-color: var(--text); }
+.linkpair { display: flex; gap: 8px; align-items: center; }
+.linkpair .linkrow { flex: 1; }
 
 /* --- coordenadas en un mensaje --- */
 .text a.coord { color: var(--me); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }

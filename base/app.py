@@ -380,6 +380,25 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
             link_file.write_text(json.dumps({"port": port, "ble": ble}), encoding="utf-8")
         return radio.link()
 
+    @app.post("/api/link/pair")
+    def link_pair(body: dict):
+        """Emparejar por Bluetooth con el PIN del nodo (por defecto 123456), como en la app."""
+        address, pin = body.get("address") or "", str(body.get("pin") or "").strip()
+        if not address or not pin.isdigit() or len(pin) != 6:
+            raise HTTPException(400, "El PIN son 6 números")
+        try:
+            return {"result": radio.pair_ble(address, pin)}
+        except Exception as e:
+            raise HTTPException(409, str(e))
+
+    @app.post("/api/link/unpair")
+    def link_unpair(body: dict):
+        try:
+            radio.unpair_ble(body.get("address") or "")
+        except Exception as e:
+            raise HTTPException(409, str(e))
+        return {"ok": True}
+
     @app.get("/api/base/config")
     def base_config():
         return act(radio.base_config)

@@ -384,6 +384,7 @@ function setView(v) {
   if (v === "map") showMap(); else renderCard();
 }
 document.querySelectorAll(".view").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+$("nodeBtn").onclick = () => linkDialog();
 $("back").onclick = () => { $("layout").classList.remove("open"); S.cur = null; setView("chat"); renderConvs(); };
 
 // --- enviar ---
@@ -1085,7 +1086,7 @@ function linkCard() {
   const pick = (body, label) => async () => {
     try {
       await api("/api/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      list.replaceChildren(el("p", "muted", `Conectando a ${label}… (por Bluetooth puede tardar un minuto, y la primera vez hay que emparejarlo en el sistema)`));
+      list.replaceChildren(el("p", "muted", `Conectando a ${label}… (por Bluetooth puede tardar un minuto)`));
     } catch (e) { errLine(c, e.message); }
   };
   search.onclick = async () => {
@@ -1100,14 +1101,43 @@ function linkCard() {
       list.append(el("div", "label", "Por Bluetooth"));
       if (r.bleError) list.append(el("p", "muted small", "No se pudo buscar por Bluetooth: " + r.bleError));
       else if (!r.ble.length) list.append(el("p", "muted small", "No se ve ningún nodo Meshtastic. Si está emparejado y conectado a otro aparato (o al sistema), no se anuncia: soltalo de ahí."));
-      for (const b of r.ble) list.append(row(b.name, `${b.rssi ?? "?"} dBm · ${b.address}`, pick({ ble: b.address }, b.name)));
-      list.append(el("p", "muted small", "Por USB es lo más firme. El Bluetooth de la base es experimental: en Windows suele cortarse; en Mac anda, y si se traba, olvidá el nodo en Bluetooth y emparejalo de nuevo."));
+      for (const b of r.ble) {
+        const st = b.paired === true ? " · emparejado" : b.paired === false ? " · sin emparejar" : "";
+        const go = b.paired === false ? () => pinDialog(b, c, pick({ ble: b.address }, b.name)) : pick({ ble: b.address }, b.name);
+        const r1 = row(b.name, `${b.rssi ?? "?"} dBm${st}`, go);
+        if (b.paired === true) {
+          const forget = el("button", "tbtn", "Olvidar");
+          forget.title = "Borrar el emparejamiento con esta PC (si quedó trabado). Después se empareja de nuevo con el PIN.";
+          forget.onclick = async (e) => {
+            e.stopPropagation();
+            try { await postJson("/api/link/unpair", { address: b.address }); forget.replaceWith(el("span", "label", "olvidado")); }
+            catch (err) { errLine(c, err.message); }
+          };
+          const wrap = el("div", "linkpair"); wrap.append(r1, forget); list.append(wrap);
+        } else list.append(r1);
+      }
+      list.append(el("p", "muted small", "Por USB es lo más firme. El Bluetooth de la base es experimental: si se traba, tocá Olvidar y emparejalo de nuevo. El nodo atiende un solo aparato por Bluetooth a la vez."));
     } catch (e) { errLine(c, e.message); }
     search.disabled = false; search.textContent = "Buscar de nuevo";
   };
   c.append(search, list);
   return c;
 }
+
+// Emparejar por Bluetooth con el PIN del nodo, como en la app.
+function pinDialog(b, card, then) {
+  const pin = inp("text", "123456", { inputMode: "numeric", maxLength: 6 });
+  const msg = el("p", "muted small", "Poné el que muestra la pantalla del nodo (por defecto 123456).");
+  modal(`Emparejar ${b.name}`, [msg, field("PIN", pin)], [["Cancelar", "", null], ["Emparejar", "primary", async () => {
+    msg.textContent = "Emparejando…";
+    try { await postJson("/api/link/pair", { address: b.address, pin: pin.value.trim() }); }
+    catch (e) { msg.textContent = "✗ " + e.message; msg.className = "err"; return false; }
+    await then();
+  }]]);
+}
+
+// Tocar el nodo de arriba (como en la app): cambiar de nodo o enlazar uno.
+function linkDialog() { modal("Enlace con el nodo", [linkCard()], [["Cerrar", "", null]]); }
 
 // Configuración de la base: lo básico de la radio y la posición, y reiniciarla.
 async function baseConfigCard() {

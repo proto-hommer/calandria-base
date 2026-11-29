@@ -1,6 +1,7 @@
 """La conexión con el nodo base por USB (librería oficial `meshtastic`), con reconexión sola."""
 import logging
 import math
+import sys
 import threading
 import time
 from typing import Callable
@@ -23,6 +24,65 @@ TRACE_TIMEOUT_S = 90   # "Medir señal": como en el MK1, puede tardar hasta 90 s
 TRACE_COOLDOWN_S = 30  # una a la vez y con pausa: cada medición ocupa la radio de la zona
 ASK_COOLDOWN_S = 60    # "Pedir datos": como mucho una por minuto
 CONNECT_TIMEOUT_S = 60  # la librería espera 5 min a un nodo que no termina de conectar: reintentar antes
+
+
+async def _win_ble_device(address: str):
+    from winrt.windows.devices.bluetooth import BluetoothLEDevice
+    dev = await BluetoothLEDevice.from_bluetooth_address_async(int(address.replace(":", ""), 16))
+    if dev is None:
+        raise RuntimeError("Windows no encuentra ese nodo por Bluetooth")
+    return dev
+
+
+async def _win_ble_info(address: str) -> dict:
+    dev = await _win_ble_device(address)
+    try:
+        return {"paired": bool(dev.device_information.pairing.is_paired)}
+    finally:
+        dev.close()
+
+
+async def _win_ble_pair(address: str, pin: str) -> str:
+    """Emparejar con PIN por la API de Windows (lo mismo que Configuración → Bluetooth, sin el cartel)."""
+    from winrt.windows.devices.enumeration import DevicePairingKinds, DevicePairingResultStatus
+    dev = await _win_ble_device(address)
+    try:
+        pairing = dev.device_information.pairing
+        if pairing.is_paired:
+            return "ya"
+        custom = pairing.custom
+
+        def on_request(_sender, args):
+            if args.pairing_kind == DevicePairingKinds.PROVIDE_PIN:
+                args.accept(pin)
+            else:
+                args.accept()
+
+        token = custom.add_pairing_requested(on_request)
+        try:
+            kinds = DevicePairingKinds.PROVIDE_PIN | DevicePairingKinds.CONFIRM_ONLY | DevicePairingKinds.CONFIRM_PIN_MATCH
+            res = await custom.pair_async(kinds)
+        finally:
+            custom.remove_pairing_requested(token)
+        st = res.status
+        if st in (DevicePairingResultStatus.PAIRED, DevicePairingResultStatus.ALREADY_PAIRED):
+            return "ok"
+        if st == DevicePairingResultStatus.AUTHENTICATION_FAILURE:
+            raise RuntimeError("El PIN no es ese: mirá el que muestra la pantalla del nodo")
+        if st in (DevicePairingResultStatus.AUTHENTICATION_TIMEOUT, DevicePairingResultStatus.CONNECTION_REJECTED):
+            raise RuntimeError("El nodo no aceptó: puede estar conectado a otro aparato (soltalo de ahí) o tener la lista de emparejados llena")
+        raise RuntimeError(f"No se pudo emparejar ({st.name if hasattr(st, 'name') else st})")
+    finally:
+        dev.close()
+
+
+async def _win_ble_unpair(address: str) -> None:
+    dev = await _win_ble_device(address)
+    try:
+        if dev.device_information.pairing.is_paired:
+            await dev.device_information.pairing.unpair_async()
+    finally:
+        dev.close()
 
 
 def distance_m(lat1, lon1, lat2, lon2) -> float:
@@ -112,7 +172,31 @@ class Radio:
             found = await BleakScanner.discover(secs, return_adv=True)
             return [{"address": d.address, "name": d.name or adv.local_name or d.address, "rssi": adv.rssi}
                     for d, adv in found.values() if SERVICE in [u.lower() for u in adv.service_uuids]]
-        return sorted(asyncio.run(go()), key=lambda x: -(x["rssi"] or -999))
+        out = sorted(asyncio.run(go()), key=lambda x: -(x["rssi"] or -999))
+        if sys.platform == "win32":
+            for d in out:
+                try:
+                    d["paired"] = asyncio.run(_win_ble_info(d["address"]))["paired"]
+                except Exception:
+                    d["paired"] = None
+        return out
+
+    @staticmethod
+    def pair_ble(address: str, pin: str) -> str:
+        """Emparejar el nodo con la PC usando su PIN, como hace la app. En Windows lo hace la base (bleak
+        solo empareja sin PIN); en Mac el sistema muestra su propio cartel al conectar."""
+        if sys.platform != "win32":
+            return "sistema"
+        import asyncio
+        return asyncio.run(_win_ble_pair(address, pin))
+
+    @staticmethod
+    def unpair_ble(address: str) -> None:
+        """Olvidar el emparejamiento (sirve cuando quedó viejo o trabado)."""
+        if sys.platform != "win32":
+            raise RuntimeError("En Mac se olvida desde Ajustes del Sistema → Bluetooth")
+        import asyncio
+        asyncio.run(_win_ble_unpair(address))
 
     def set_link(self, port: str | None, ble: str | None):
         """Cambiar de nodo sin reiniciar el programa: se suelta el actual (avisándole) y se conecta al nuevo."""
