@@ -3,7 +3,7 @@
 **Un cliente web para el nodo base de una red Meshtastic: lo dejás conectado a una PC y tenés el chat, el
 mapa, los nodos, el grupo y un bot de IA local en el navegador, desde la PC o desde el celular.**
 
-Versión **0.2.3** (alpha) | Windows o Mac | *powered by Meshtastic®*
+Versión **0.2.4** (alpha) | Windows o Mac | *powered by Meshtastic®*
 
 [![Bajar](https://img.shields.io/badge/bajar-ZIP-2ea44f)](https://github.com/proto-hommer/calandria-base/archive/refs/heads/main.zip)
 
@@ -225,7 +225,7 @@ pasadas a Python con numpy.
 |---|---|---|
 | [**CalandriApp**](https://github.com/proto-hommer/calandriapp) | La app Android. Anda con **cualquier** nodo Meshtastic con Bluetooth. | [![app](https://img.shields.io/github/v/release/proto-hommer/calandriapp?label=&color=2ea44f)](https://github.com/proto-hommer/calandriapp/releases/latest) |
 | [**Calandria MK1 epaper**](https://github.com/proto-hommer/calandria-mk1-epaper) | Un nodo de bolsillo con pantalla e-paper, hecho a mano, y su firmware. | [![mk1](https://img.shields.io/github/v/release/proto-hommer/calandria-mk1-epaper?label=&color=ff7a2f)](https://github.com/proto-hommer/calandria-mk1-epaper/releases/latest) |
-| **Calandria Base** (este repo) | El cliente web para un nodo fijo conectado a una PC, con bot de IA. | 0.2.3 alpha |
+| **Calandria Base** (este repo) | El cliente web para un nodo fijo conectado a una PC, con bot de IA. | 0.2.4 alpha |
 | [**Calandria Flasher**](https://github.com/proto-hommer/calandria-flasher) | Una página web para instalarle el firmware al MK1 por USB. | [abrir](https://proto-hommer.github.io/calandria-flasher/) |
 | [**calandria-datos**](https://github.com/proto-hommer/calandria-datos) | Los datos de monte y ciudad para calcular el alcance. | — |
 

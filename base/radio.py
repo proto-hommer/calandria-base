@@ -22,6 +22,7 @@ MAX_TEXT_BYTES = 200  # lo que entra cómodo en un paquete (el máximo del paylo
 TRACE_TIMEOUT_S = 90   # "Medir señal": como en el MK1, puede tardar hasta 90 s
 TRACE_COOLDOWN_S = 30  # una a la vez y con pausa: cada medición ocupa la radio de la zona
 ASK_COOLDOWN_S = 60    # "Pedir datos": como mucho una por minuto
+CONNECT_TIMEOUT_S = 60  # la librería espera 5 min a un nodo que no termina de conectar: reintentar antes
 
 
 def distance_m(lat1, lon1, lat2, lon2) -> float:
@@ -146,9 +147,9 @@ class Radio:
                 self._lost.clear()
                 if self.ble:
                     from meshtastic.ble_interface import BLEInterface
-                    self.iface = BLEInterface(self.ble)
+                    self.iface = BLEInterface(self.ble, timeout=CONNECT_TIMEOUT_S)
                 else:
-                    self.iface = SerialInterface(port)
+                    self.iface = SerialInterface(port, timeout=CONNECT_TIMEOUT_S)
                 self._watch(self.iface)
                 info = self.iface.getMyNodeInfo() or {}
                 self.me = info.get("num")

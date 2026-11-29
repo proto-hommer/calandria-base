@@ -290,7 +290,7 @@ function renderMsgs() {
         el("div", "q", q ? q.text : "un mensaje que no está acá"));
       qd.append(qb); b.append(qd);
     }
-    b.append(el("div", "text", m.text));
+    b.append(coordText(m.text));
     const meta = el("div", "meta");
     if (m.origin === "bot") meta.append(el("span", "bot", "BOT"));
     let t = hhmm(m.ts);
@@ -568,6 +568,45 @@ function renderLegend() {
 }
 
 // --- la ficha del nodo (NodeCard) ---
+// El texto de un mensaje con las coordenadas subrayadas: clic = verlas en el mapa (coords.js).
+function coordText(text) {
+  const d = el("div", "text");
+  const hits = window.findCoords ? findCoords(text) : [];
+  let i = 0;
+  for (const h of hits) {
+    d.append(document.createTextNode(text.slice(i, h.start)));
+    const a = el("a", "coord", text.slice(h.start, h.end));
+    a.href = "#"; a.title = "Ver en el mapa";
+    a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); showPoint(h.lat, h.lon); };
+    d.append(a); i = h.end;
+  }
+  d.append(document.createTextNode(text.slice(i)));
+  return d;
+}
+
+// Un punto de un mensaje en el mapa: pin, distancia desde la base, y guardarlo como waypoint.
+function showPoint(lat, lon) {
+  MAP.fitted = true; // que el primer encuadre del mapa no le gane al punto
+  setView("map");
+  setTimeout(() => {
+    if (!MAP.map) return;
+    MAP.point?.remove();
+    const icon = L.divIcon({ className: "pt-pin", html: "📍", iconSize: [28, 28], iconAnchor: [14, 26], popupAnchor: [0, -26] });
+    const box = el("div", "pt-pop");
+    box.append(el("div", "label", "Ubicación de un mensaje"), el("div", "mono", `${lat.toFixed(6)}, ${lon.toFixed(6)}`));
+    const db = distBearing({ num: -1, lat, lon });
+    if (db) box.append(el("div", "muted small", `Desde la base: ${db}`));
+    const acts = el("div", "card-acts");
+    const save = el("button", "tbtn", "Guardar como waypoint");
+    save.onclick = () => { MAP.point?.remove(); MAP.point = null; waypointDialog({ lat, lng: lon }); };
+    const close = el("button", "tbtn", "Cerrar");
+    close.onclick = () => { MAP.point?.remove(); MAP.point = null; };
+    acts.append(save, close); box.append(acts);
+    MAP.point = L.marker([lat, lon], { icon }).addTo(MAP.map).bindPopup(box, { closeButton: false }).openPopup();
+    MAP.map.setView([lat, lon], Math.max(MAP.map.getZoom(), 14));
+  }, 60);
+}
+
 function selectNode(num, center = false) {
   if (MAP.selected !== num) { MAP.more = MAP.more && true; MAP.forgetAsk = false; MAP.note = null; }
   MAP.selected = num; MAP.collapsed = false;
