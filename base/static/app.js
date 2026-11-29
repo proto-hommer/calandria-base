@@ -327,7 +327,7 @@ function nodeRow(n) {
   const t = el("span", "t", n.long || n.id || "?");
   const g = glyphOf(n);
   if (isForeign(g) && repeats(n)) t.style.color = css("--relay");
-  name.append(t, el("span", "when", ago(n.lastHeard)));
+  name.append(t, el("span", "when", isMe(n) ? "esta base" : ago(n.lastHeard)));
   const bits = [n.short];
   if (n.role && n.role !== "CLIENT") bits.push(n.role.replace(/_/g, " "));
   if (n.hops != null && !isLost(n)) bits.push(hopsText(n.hops) + (n.hops === 0 && n.snr != null ? ` · SNR ${n.snr}` : ""));

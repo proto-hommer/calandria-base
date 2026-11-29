@@ -85,6 +85,41 @@ async def _win_ble_unpair(address: str) -> None:
         dev.close()
 
 
+def _ble_interface():
+    """BLEInterface de meshtastic, y en Windows una variante que se conecta directo por la dirección.
+    Windows se queda conectado a un nodo emparejado aunque la base se cierre, y un nodo conectado no se
+    anuncia: la librería lo busca por anuncio, no lo encuentra y no se conecta nunca. Por la dirección,
+    Windows lo abre igual (bleak con un BLEDevice no escanea)."""
+    from meshtastic.ble_interface import BLEClient, BLEInterface
+    if sys.platform != "win32":
+        return BLEInterface
+    import re
+    from bleak.backends.device import BLEDevice
+
+    class WinBLEInterface(BLEInterface):
+        def find_device(self, address):
+            try:
+                return super().find_device(address)
+            except BLEInterface.BLEError:
+                if address and re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", address):
+                    import asyncio
+                    if asyncio.run(_win_ble_info(address))["paired"]:
+                        log.info("No se anuncia (Windows lo tiene conectado): me conecto por la dirección")
+                        return BLEDevice(address.upper(), address, None)
+                raise
+
+        def connect(self, address=None):
+            device = self.find_device(address)
+            # Sin la lista de servicios guardada por Windows: si quedó de antes de emparejar, falta ToRadio.
+            client = BLEClient(device, disconnected_callback=lambda _: self.close(),
+                               winrt={"use_cached_services": False})
+            client.connect()
+            client.discover()
+            return client
+
+    return WinBLEInterface
+
+
 def distance_m(lat1, lon1, lat2, lon2) -> float:
     r = 6371000.0
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -230,8 +265,7 @@ class Radio:
                 log.info("Conectando a %s…", f"Bluetooth {self.ble}" if self.ble else port)
                 self._lost.clear()
                 if self.ble:
-                    from meshtastic.ble_interface import BLEInterface
-                    self.iface = BLEInterface(self.ble, timeout=CONNECT_TIMEOUT_S)
+                    self.iface = _ble_interface()(self.ble, timeout=CONNECT_TIMEOUT_S)
                 else:
                     self.iface = SerialInterface(port, timeout=CONNECT_TIMEOUT_S)
                 self._watch(self.iface)
@@ -240,6 +274,7 @@ class Radio:
                 self.connected = True
                 self.connected_at = time.time()
                 log.info("Conectado: %s", (info.get("user") or {}).get("longName"))
+                self._connected_at = time.time()
                 for n in (self.iface.nodes or {}).values():
                     self.store.save_node(node_view(n))
                 self.emit({"type": "state", "state": self.state()})
@@ -419,6 +454,17 @@ class Radio:
         port = d.get("portnum")
         frm, to = packet.get("from"), packet.get("to", BROADCAST)
         self._measure(packet, frm)
+        # Un nodo sin hora (sin GPS ni celular que se la pase) manda los paquetes sin rxTime y la librería no
+        # actualiza "visto por última vez": todos quedaban como perdidos. Se usa la hora de la PC.
+        # (los primeros segundos después de conectar llegan los paquetes que el nodo tenía guardados: esos no)
+        if (not packet.get("rxTime") and frm is not None and frm != self.me
+                and time.time() - getattr(self, "_connected_at", 0) > 15):
+            n = (self.iface.nodesByNum or {}).get(frm)
+            if n is not None:
+                n["lastHeard"] = int(time.time())
+                if packet.get("rxSnr") is not None:
+                    n["snr"] = packet.get("rxSnr")
+                self._on_node(node=n, interface=self.iface)
         # Del grupo = favorito en la base (CalandriApp marca así a los del grupo) o se lo oyó hablar a todos por
         # un canal privado: los ajenos no tienen su clave. Cada grupo anota a los suyos.
         ch = packet.get("channel", 0)
