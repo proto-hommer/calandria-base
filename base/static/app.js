@@ -71,8 +71,8 @@ const repeats = (n) => n.role !== "CLIENT_MUTE" && n.role !== "CLIENT_HIDDEN";
 
 function glyphOf(n) {
   if (isMe(n)) return "ME";
+  if (isLost(n)) return "LOST"; // como en la app: del grupo o ajeno, sin noticias = anillo cortado rojo
   if (n.member) {
-    if (isLost(n)) return "LOST";
     return n.role === "CLIENT_BASE" ? "BASE" : FIXED.has(n.role) ? "FIXED" : "MEMBER";
   }
   return n.role === "CLIENT_BASE" ? "FOREIGN_BASE" : FIXED.has(n.role) ? "FOREIGN_FIXED" : "FOREIGN";
@@ -326,15 +326,16 @@ function nodeRow(n) {
   const name = el("div", "name");
   const t = el("span", "t", n.long || n.id || "?");
   const g = glyphOf(n);
-  if (isForeign(g) && repeats(n)) t.style.color = css("--relay");
+  if (g === "LOST") t.style.color = css("--attn");
+  else if (isForeign(g) && repeats(n)) t.style.color = css("--relay");
   name.append(t, el("span", "when", isMe(n) ? "esta base" : ago(n.lastHeard)));
   const bits = [n.short];
   if (n.role && n.role !== "CLIENT") bits.push(n.role.replace(/_/g, " "));
   if (n.hops != null && !isLost(n)) bits.push(hopsText(n.hops) + (n.hops === 0 && n.snr != null ? ` · SNR ${n.snr}` : ""));
   if (n.battery != null) bits.push(n.battery > 100 ? "enchufado" : `${n.battery}%`);
-  if (isLost(n) && n.member) bits.push("perdido");
+  if (g === "LOST") bits.push("perdido");
   const sub = el("div", "sub label", bits.join(" · "));
-  if (isLost(n) && n.member) sub.style.color = css("--attn");
+  if (g === "LOST") sub.style.color = css("--attn");
   body.append(name, sub);
   li.append(body);
   if (!isMe(n) && !isLost(n)) li.append(barsSvg(bars(n), css("--text")));
@@ -463,7 +464,7 @@ function chipFor(n) {
     + (MAP.selected === n.num ? " sel" : ""));
   wrap.append(glyph(n, 30));
   const tag = el("div", "tag");
-  const label = el("span", "", g === "LOST" ? `${n.short || "?"} · ${ago(n.lastHeard).replace("hace ", "")}` : (n.short || "?").slice(0, 6));
+  const label = el("span", "", g === "LOST" && n.member ? `${n.short || "?"} · ${ago(n.lastHeard).replace("hace ", "")}` : (n.short || "?").slice(0, 6));
   if (g !== "LOST" && g !== "ME") label.style.color = isForeign(g) ? (repeats(n) ? css("--relay") : css("--dim")) : inkOf(n, g);
   tag.append(label);
   if (n.member && !isMe(n) && !isLost(n)) tag.append(barsSvg(bars(n), css("--text")));
@@ -629,7 +630,7 @@ function kindOf(n) {
 function kindBase(n) {
   const g = glyphOf(n), lost = !isMe(n) && isLost(n);
   if (g === "ME") return "Este nodo · la base";
-  if (isForeign(g)) return repeats(n) ? "Repetidor ajeno" : "Ajeno · no repite";
+  if (!n.member) return (repeats(n) ? "Repetidor ajeno" : "Ajeno · no repite") + (lost ? " · sin noticias" : "");
   if (g === "BASE" || (g === "LOST" && n.role === "CLIENT_BASE")) return "Grupo · base" + (lost ? " · sin noticias" : "");
   if (FIXED.has(n.role)) return "Grupo · fijo" + (lost ? " · sin noticias" : "");
   return lost ? "Grupo · sin noticias" : "Grupo";
