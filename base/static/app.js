@@ -229,13 +229,18 @@ async function openConv(conv) {
   $("input").placeholder = k === "ch" ? "Mensaje al grupo" : "Mensaje";
   updateBytes();
   if (!S.msgs.has(conv)) S.msgs.set(conv, await api(`/api/messages?conv=${encodeURIComponent(conv)}`));
-  renderMsgs(); markRead(); renderConvs();
+  markRead(conv); // aunque mientras cargaba se haya tocado otra: esta se abrió, cuenta como leída
+  if (S.cur !== conv) { renderConvs(); return; }
+  renderMsgs(); renderConvs();
   if (CANNED.list === null) loadCanned(); else renderCanned();
   $("input").focus();
 }
-function markRead() {
-  const list = S.msgs.get(S.cur) || [];
-  if (list.length) { readUpTo[S.cur] = list[list.length - 1].id; lsSet("readUpTo", readUpTo); }
+// Leída hasta el último mensaje de la conversación (el más alto entre lo cargado y lo último que llegó).
+function markRead(conv = S.cur) {
+  if (!conv) return;
+  const list = S.msgs.get(conv) || [];
+  const top = Math.max(list.length ? list[list.length - 1].id : 0, S.convs.get(conv)?.id || 0, readUpTo[conv] || 0);
+  if (top && top !== readUpTo[conv]) { readUpTo[conv] = top; lsSet("readUpTo", readUpTo); }
 }
 
 // Estado de un mensaje propio, con las palabras de la app.
