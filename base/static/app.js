@@ -329,11 +329,13 @@ function nodeRow(n) {
   if (g === "LOST") t.style.color = css("--attn");
   else if (isForeign(g) && repeats(n)) t.style.color = css("--relay");
   name.append(t, el("span", "when", isMe(n) ? "esta base" : ago(n.lastHeard)));
+  // Como en la app: "perdido" primero, si repite (ajenos) y los saltos de la última vez que se lo oyó.
   const bits = [n.short];
-  if (n.role && n.role !== "CLIENT") bits.push(n.role.replace(/_/g, " "));
-  if (n.hops != null && !isLost(n)) bits.push(hopsText(n.hops) + (n.hops === 0 && n.snr != null ? ` · SNR ${n.snr}` : ""));
-  if (n.battery != null) bits.push(n.battery > 100 ? "enchufado" : `${n.battery}%`);
   if (g === "LOST") bits.push("perdido");
+  if (!n.member && !isMe(n)) bits.push(repeats(n) ? "repite" : "no repite");
+  if (n.role && n.role !== "CLIENT") bits.push(n.role.replace(/_/g, " "));
+  if (n.hops != null) bits.push(hopsText(n.hops) + (n.hops === 0 && n.snr != null ? ` · SNR ${n.snr}` : ""));
+  if (n.battery != null) bits.push(n.battery > 100 ? "enchufado" : `${n.battery}%`);
   const sub = el("div", "sub label", bits.join(" · "));
   if (g === "LOST") sub.style.color = css("--attn");
   body.append(name, sub);
