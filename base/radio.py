@@ -76,6 +76,21 @@ async def _win_ble_pair(address: str, pin: str) -> str:
         dev.close()
 
 
+async def _win_ble_rssi(address: str) -> int:
+    """La señal que Windows tiene del nodo (System.Devices.Aep.SignalStrength), en dBm."""
+    from winrt.windows.devices.enumeration import DeviceInformation, DeviceInformationKind
+    from winrt.windows.foundation import IPropertyValue
+    dev = await _win_ble_device(address)
+    try:
+        key = "System.Devices.Aep.SignalStrength"
+        info = await DeviceInformation.create_from_id_async(dev.device_id, [key], DeviceInformationKind.ASSOCIATION_ENDPOINT)
+        if not info.properties.has_key(key):
+            raise RuntimeError("Windows no da la señal de este nodo")
+        return info.properties.lookup(key).as_(IPropertyValue).get_int32()
+    finally:
+        dev.close()
+
+
 async def _win_ble_unpair(address: str) -> None:
     dev = await _win_ble_device(address)
     try:
@@ -83,6 +98,13 @@ async def _win_ble_unpair(address: str) -> None:
             await dev.device_information.pairing.unpair_async()
     finally:
         dev.close()
+
+
+def _quiet_close(iface):
+    try:
+        iface.close()
+    except Exception:
+        pass
 
 
 def _ble_interface():
@@ -287,11 +309,12 @@ class Radio:
             self.connected = False
             self.ble_rssi = None
             self.emit({"type": "state", "state": self.state()})
-            try:
-                if self.iface:
-                    self.iface.close()
-            except Exception:
-                pass
+            if self.iface:
+                # Con el Bluetooth muerto, close() puede no volver nunca (espera al enlace): no trabar
+                # la reconexión por eso.
+                t = threading.Thread(target=_quiet_close, args=(self.iface,), daemon=True)
+                t.start()
+                t.join(5)
             self.iface = None
             time.sleep(5)
 
@@ -351,15 +374,28 @@ class Radio:
 
     def _ble_rssi_loop(self, iface):
         """La señal del Bluetooth con el nodo, cada 4 s, para saber hasta dónde se puede alejar.
-        Solo en Mac: CoreBluetooth la da con el enlace abierto; en Windows y Linux no hay cómo."""
+        En Mac la da CoreBluetooth con el enlace abierto; en Windows, la propiedad SignalStrength del
+        dispositivo; en Linux no hay cómo."""
         backend = getattr(getattr(getattr(iface, "client", None), "bleak_client", None), "_backend", None)
+        if sys.platform == "win32" and self.ble and not hasattr(backend, "get_rssi"):
+            import asyncio
+            address = getattr(backend, "address", None) or self.ble
+
+            class _Win:
+                @staticmethod
+                def get_rssi():
+                    return _win_ble_rssi(address)
+            backend = _Win
+            reader = lambda: asyncio.run(_win_ble_rssi(address))  # noqa: E731
+        else:
+            reader = None
         if not hasattr(backend, "get_rssi"):
             log.info("Señal del Bluetooth: este sistema no la da (%s)", type(backend).__name__)
             return
         said = False
         while iface is self.iface and self.connected:
             try:
-                v = int(iface.client.async_await(backend.get_rssi(), timeout=5))
+                v = int(reader() if reader else iface.client.async_await(backend.get_rssi(), timeout=5))
                 if not said:
                     log.info("Señal del Bluetooth: %d dBm", v)
                     said = True
