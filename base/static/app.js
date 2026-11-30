@@ -1083,9 +1083,25 @@ function linkCard() {
   const c = el("div", "card");
   c.append(el("div", "label", "Conexión"), el("h2", "", "El nodo de la base"));
   const now = el("p", "muted"); c.append(now);
-  api("/api/link").then((l) => { now.textContent = `Ahora: ${l.now}${l.connected ? " · enlazado" : " · sin enlace"}`; }).catch(() => {});
   const list = el("div", "linklist");
   const search = el("button", "btn primary", "Buscar nodos");
+  // El nodo actual por Bluetooth: si se reinició y perdió el emparejamiento, Windows lo sigue teniendo
+  // "conectado", no se anuncia y no sale en la búsqueda. Por eso Olvidar va acá, no solo en la lista.
+  const repair = el("button", "btn", "Volver a emparejar");
+  repair.title = "Si el nodo se reinició y la base no lo ve (error de PIN): borra el emparejamiento con esta PC y lo hace de nuevo con el PIN.";
+  repair.style.display = "none"; search.style.whiteSpace = repair.style.whiteSpace = "nowrap";
+  api("/api/link").then((l) => {
+    now.textContent = `Ahora: ${l.now}${l.connected ? " · enlazado" : " · sin enlace"}`;
+    if (!l.ble) return;
+    repair.style.display = "";
+    repair.onclick = async () => {
+      repair.disabled = true;
+      try { await postJson("/api/link/unpair", { address: l.ble }); }
+      catch (e) { errLine(c, e.message); repair.disabled = false; return; }
+      repair.disabled = false;
+      pinDialog({ address: l.ble, name: "el nodo" }, c, pick({ ble: l.ble }, l.ble));
+    };
+  }).catch(() => {});
   const pick = (body, label) => async () => {
     try {
       await api("/api/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -1119,11 +1135,12 @@ function linkCard() {
           const wrap = el("div", "linkpair"); wrap.append(r1, forget); list.append(wrap);
         } else list.append(r1);
       }
-      list.append(el("p", "muted small", "Por USB es lo más firme. El Bluetooth de la base es experimental: si se traba, tocá Olvidar y emparejalo de nuevo. El nodo atiende un solo aparato por Bluetooth a la vez."));
+      list.append(el("p", "muted small", "Por USB es lo más firme. El Bluetooth de la base es experimental: si se traba, tocá «Volver a emparejar». El nodo atiende un solo aparato por Bluetooth a la vez."));
     } catch (e) { errLine(c, e.message); }
     search.disabled = false; search.textContent = "Buscar de nuevo";
   };
-  c.append(search, list);
+  const btns = el("div", "linkpair"); btns.append(search, repair);
+  c.append(btns, list);
   return c;
 }
 
