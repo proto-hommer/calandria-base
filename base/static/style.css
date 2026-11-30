@@ -5,7 +5,7 @@
 :root {
   --bg: #07090c; --surface: #0e1217; --surface-hi: #141920; --line: #1c232c; --control: #2a323c;
   --text: #f1f3f5; --dim: #8a939d; --accent: #f1f3f5; --attn: #ff7a2f; --relay: #a898e6;
-  --mute: #5e6873; --fixed: #c2c9d1; --me: #5ce1e6; --error: #ff4d5e; --marker-bg: rgba(5, 9, 13, .78);
+  --mute: #5e6873; --fixed: #c2c9d1; --me: #5ce1e6; --error: #ff4d5e; --snr-good: #4ade80; --snr-fair: #facc15; --snr-bad: #ff4d5e; --marker-bg: rgba(5, 9, 13, .78);
   --mono: ui-monospace, "Roboto Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --sans: system-ui, Roboto, "Segoe UI", sans-serif;
   color-scheme: dark;
@@ -13,14 +13,14 @@
 :root[data-theme="day"] {
   --bg: #f2f3f5; --surface: #ffffff; --surface-hi: #e9ecef; --line: #d5dae0; --control: #c3c9d0;
   --text: #0e1217; --dim: #5b6570; --accent: #14181d; --attn: #d9531a; --relay: #6b55c9;
-  --mute: #8a939d; --fixed: #3e4650; --me: #08777d; --error: #c81e3a; --marker-bg: rgba(248, 250, 252, .84);
+  --mute: #8a939d; --fixed: #3e4650; --me: #08777d; --error: #c81e3a; --snr-good: #15803d; --snr-fair: #a16207; --snr-bad: #c81e3a; --marker-bg: rgba(248, 250, 252, .84);
   color-scheme: light;
 }
 @media (prefers-color-scheme: light) {
   :root[data-theme="auto"] {
     --bg: #f2f3f5; --surface: #ffffff; --surface-hi: #e9ecef; --line: #d5dae0; --control: #c3c9d0;
     --text: #0e1217; --dim: #5b6570; --accent: #14181d; --attn: #d9531a; --relay: #6b55c9;
-    --mute: #8a939d; --fixed: #3e4650; --me: #08777d; --error: #c81e3a; --marker-bg: rgba(248, 250, 252, .84);
+    --mute: #8a939d; --fixed: #3e4650; --me: #08777d; --error: #c81e3a; --snr-good: #15803d; --snr-fair: #a16207; --snr-bad: #c81e3a; --marker-bg: rgba(248, 250, 252, .84);
     color-scheme: light;
   }
 }
@@ -258,6 +258,8 @@ svg { display: block; flex: none; }
 .confirm { background: var(--surface-hi); border: 1px solid var(--attn); border-radius: 10px; padding: 10px; font-size: 13px; }
 .trace { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 .trace .chain { font: 700 13px/18px var(--mono); overflow-wrap: anywhere; }
+.trace .snr.good { color: var(--snr-good); } .trace .snr.fair { color: var(--snr-fair); }
+.trace .snr.bad { color: var(--snr-bad); } .trace .snr.unk { color: var(--dim); }
 .trace .big2 { font: 700 18px/24px var(--sans); }
 .trace .big2.warn { color: var(--attn); }
 .trace .tbtn { align-self: flex-start; padding-left: 0; }

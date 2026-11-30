@@ -787,6 +787,8 @@ async function traceTo(n) {
   catch (e) { MAP.note = "✗ " + e.message; }
   renderCard();
 }
+/** Calidad de un salto por su SNR (dB): mismos cortes que CalandriApp (mesh/TraceRoute.kt). */
+function snrClass(snr) { return snr == null ? "unk" : snr >= -5 ? "good" : snr >= -12 ? "fair" : "bad"; }
 function traceView(n) {
   const box = el("div", "trace");
   box.append(el("div", "label", "Medir señal"));
@@ -803,15 +805,26 @@ function traceView(n) {
       return { from, to: path[i + 1], snr: s };
     });
   };
-  const chain = (h) => h.map((x) => `${nodeShort(x.from)} ${x.snr == null ? "?" : (x.snr >= 0 ? "+" : "") + x.snr.toFixed(0) + " dB"}`).join(" » ") + (h.length ? ` » ${nodeShort(h[h.length - 1].to)}` : "");
+  // Cada salto con el color de su SNR: verde bueno, amarillo justo, rojo flojo (los mismos cortes que la app).
+  const chain = (h) => {
+    const d = el("div", "chain");
+    h.forEach((x, i) => {
+      if (i) d.append(" » ");
+      d.append(nodeShort(x.from) + " ", el("span", "snr " + snrClass(x.snr), x.snr == null ? "?" : (x.snr >= 0 ? "+" : "") + x.snr.toFixed(0) + " dB"));
+    });
+    if (h.length) d.append(" » " + nodeShort(h[h.length - 1].to));
+    return d;
+  };
   const ida = hops(true), vuelta = hops(false);
-  box.append(el("div", "label", "Ida"), el("div", "chain", chain(ida)));
-  if ((r.routeBack || r.snrBack || []).length || vuelta.some((x) => x.snr != null)) box.append(el("div", "label", "Vuelta"), el("div", "chain", chain(vuelta)));
+  box.append(el("div", "label", "Ida"), chain(ida));
+  if ((r.routeBack || r.snrBack || []).length || vuelta.some((x) => x.snr != null)) box.append(el("div", "label", "Vuelta"), chain(vuelta));
   const all = [...ida, ...vuelta].filter((x) => x.snr != null);
   if (all.length) {
     const worst = all.reduce((a, b) => (b.snr < a.snr ? b : a));
-    const q = worst.snr >= -5 ? "bueno" : worst.snr >= -12 ? "justo" : "flojo";
-    box.append(el("div", "muted", `${ida.length - 1 === 0 ? "Directo" : `${ida.length - 1} salto${ida.length - 1 === 1 ? "" : "s"}`} · enlace ${q} · el más débil: ${nodeShort(worst.from)} → ${nodeShort(worst.to)} ${worst.snr.toFixed(0)} dB`));
+    const q = { good: "bueno", fair: "justo", bad: "flojo" }[snrClass(worst.snr)];
+    const sum = el("div", "muted", `${ida.length - 1 === 0 ? "Directo" : `${ida.length - 1} salto${ida.length - 1 === 1 ? "" : "s"}`} · enlace `);
+    sum.append(el("span", "snr " + snrClass(worst.snr), q), ` · el más débil: ${nodeShort(worst.from)} → ${nodeShort(worst.to)} ${worst.snr.toFixed(0)} dB`);
+    box.append(sum);
   }
   const again = el("button", "tbtn", "Medir otra vez"); again.onclick = () => traceTo(n); box.append(again);
   return box;
