@@ -490,17 +490,24 @@ class Radio:
         port = d.get("portnum")
         frm, to = packet.get("from"), packet.get("to", BROADCAST)
         self._measure(packet, frm)
-        # Un nodo sin hora (sin GPS ni celular que se la pase) manda los paquetes sin rxTime y la librería no
-        # actualiza "visto por última vez": todos quedaban como perdidos. Se usa la hora de la PC.
-        # (los primeros segundos después de conectar llegan los paquetes que el nodo tenía guardados: esos no)
-        if (not packet.get("rxTime") and frm is not None and frm != self.me
-                and time.time() - getattr(self, "_connected_at", 0) > 15):
+        # La librería solo carga "visto por última vez" al conectar: después no lo toca. Como en la app, cada
+        # paquete lo actualiza (y los saltos), así la lista se reordena sola con los últimos oídos arriba.
+        # Sin rxTime (nodo sin hora) se usa la de la PC, salvo los primeros segundos después de conectar, que
+        # llegan los paquetes que el nodo tenía guardados.
+        rx = packet.get("rxTime")
+        if frm is not None and frm != self.me and (rx or time.time() - getattr(self, "_connected_at", 0) > 15):
             n = (self.iface.nodesByNum or {}).get(frm)
             if n is not None:
-                n["lastHeard"] = int(time.time())
-                if packet.get("rxSnr") is not None:
-                    n["snr"] = packet.get("rxSnr")
-                self._on_node(node=n, interface=self.iface)
+                t = int(rx) if rx else int(time.time())
+                if t >= (n.get("lastHeard") or 0):
+                    n["lastHeard"] = t
+                    hs, hl = packet.get("hopStart"), packet.get("hopLimit", 0)  # el 0 no viene en el dict
+                    if hs and hl is not None and hs >= hl:
+                        n["hopsAway"] = hs - hl
+                    # SNR de un paquete repetido es del repetidor: solo si llegó directo.
+                    if n.get("hopsAway") == 0 and packet.get("rxSnr") is not None:
+                        n["snr"] = packet.get("rxSnr")
+                    self._on_node(node=n, interface=self.iface)
         # Del grupo = favorito en la base (CalandriApp marca así a los del grupo) o se lo oyó hablar a todos por
         # un canal privado: los ajenos no tienen su clave. Cada grupo anota a los suyos.
         ch = packet.get("channel", 0)
@@ -513,7 +520,7 @@ class Radio:
             text = d.get("text")
             if text is None:
                 return
-            hs, hl = packet.get("hopStart"), packet.get("hopLimit")
+            hs, hl = packet.get("hopStart"), packet.get("hopLimit", 0)  # el 0 no viene en el dict
             m = self.store.add_message(
                 pkt_id=packet.get("id"), from_num=frm, to_num=to, channel=packet.get("channel", 0),
                 conv=conv_of(frm, to, packet.get("channel", 0), self.me), text=text, dir="in",
