@@ -83,19 +83,43 @@ def is_test(text: str) -> bool:
     return bool(TEST_RE.search(plain(text)))
 
 
-def signal_report(m: dict, me_short: str) -> str:
-    """Cómo oyó la base el mensaje. Sin IA: datos medidos, y sin decir dónde está la base."""
-    hops = m.get("hops")
+def quality(snr: float) -> str:
+    """Los mismos cortes que el trazado de ruta en la app y la base (LongFast decodifica hasta unos -17 dB)."""
+    return "buena" if snr >= -5 else "justa" if snr >= -12 else "floja"
+
+
+def relay_name(relay, nodes: dict, me: int | None) -> str | None:
+    """El paquete solo trae el último byte del repetidor: si un solo vecino directo termina así, es ese."""
+    if not relay:
+        return None
+    cands = [n for num, n in nodes.items() if num & 0xFF == relay & 0xFF and num != me]
+    near = [n for n in cands if n.get("hops") == 0] or cands
+    if len(near) == 1:
+        return near[0].get("short") or f"!{near[0]['num']:08x}"
+    return f"un nodo terminado en {relay & 0xFF:02x}"
+
+
+def signal_report(m: dict, me_short: str, nodes: dict | None = None, me: int | None = None) -> str:
+    """Cómo oyó la base el mensaje. Sin IA: datos medidos, y sin decir dónde está la base.
+    Si llegó repetido, el SNR y el RSSI son del último tramo (repetidor → base), no del que lo mandó."""
+    hops, start = m.get("hops"), m.get("hop_start")
     snr, rssi = m.get("snr"), m.get("rssi")
-    if hops == 0 and snr is not None:
-        q = "buena" if snr >= 0 else "aceptable" if snr >= -10 else "al límite"
-        s = f"{me_short} te oye directo: SNR {snr:.1f} dB"
-        if rssi:
-            s += f", RSSI {rssi} dBm"
-        return s + f" (señal {q})."
+    sig = ""
+    if snr is not None:
+        sig = f"SNR {snr:.1f} dB" + (f", RSSI {rssi} dBm" if rssi else "") + f" ({quality(snr)})"
+    if hops == 0:
+        return f"{me_short} te oye directo" + (f": {sig}." if sig else ".")
     if hops:
-        return f"{me_short} te oye, pero no directo: llegaste a {hops} salto{'s' if hops != 1 else ''}."
-    return f"{me_short} te oye."
+        s = f"{me_short} te oye por repetidor: {hops} salto{'s' if hops != 1 else ''}"
+        if start:
+            s += f" de {start} posibles"
+        who = relay_name(m.get("relay"), nodes or {}, me)
+        if sig:
+            s += f". Último tramo{' desde ' + who if who else ''}: {sig}"
+        elif who:
+            s += f", por {who}"
+        return s + ". Directo no te oye."
+    return f"{me_short} te oye" + (f": {sig}." if sig else ".")
 
 
 def cut_bytes(text: str, limit: int = MAX_TEXT_BYTES) -> str:
@@ -223,7 +247,9 @@ class Bot:
                 continue
             try:
                 me = self.radio.state().get("me") or {}
-                answer = cut_bytes(signal_report(m, me.get("short") or "La base") if test else self._ask(m, place))
+                nodes = {n["num"]: n for n in self.radio.nodes()} if test else {}
+                answer = cut_bytes(signal_report(m, me.get("short") or "La base", nodes, self.radio.me)
+                                   if test else self._ask(m, place))
                 if not answer:
                     continue
                 self.radio.send(m["conv"], answer, reply_id=m["pkt_id"], origin="bot")

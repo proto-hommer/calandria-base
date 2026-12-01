@@ -529,6 +529,9 @@ class Radio:
             )
             if m:
                 self.emit({"type": "message", "message": m})
+                # Para el reporte de señal del bot (no se guardan): con cuántos saltos salió y el último byte
+                # del nodo que lo repitió por última vez (relay_node, firmware 2.6+).
+                m = {**m, "hop_start": hs, "relay": packet.get("relayNode")}
                 for f in list(self.on_text):
                     try:
                         f(m)

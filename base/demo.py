@@ -208,7 +208,7 @@ class DemoRadio(Radio):
         msg(g, EX1, "Estoy en VGB, cargo agua y salgo", 9 * 60, 1)
         msg(pub, VGB, "Repetidor VGB1 activo, slot 20", 5 * 3600, 0, ch=1, snr=7.0, rssi=-64)
         msg(pub, SRC, "probando desde Santa Rosa", 35 * 60, 1, ch=1)
-        msg(pub, BASE, "BASE te oye, pero no directo: llegaste a 1 salto.", 35 * 60 - 8, out=True, ch=1,
+        msg(pub, BASE, "BASE te oye por repetidor: 1 salto de 3 posibles. Último tramo desde VGB1: SNR -6.5 dB, RSSI -104 dBm (justa). Directo no te oye.", 35 * 60 - 8, out=True, ch=1,
             status="repetido", origin="bot")
         dm = f"dm:{JUAN}"
         msg(dm, JUAN, "¿Qué pronóstico hay para mañana en el Champaquí?", 40 * 60, 2, to=BASE)
@@ -218,7 +218,7 @@ class DemoRadio(Radio):
         msg(dm, JUAN, "Gracias, vamos a bajar temprano", 38 * 60, 2, to=BASE)
         dm2 = f"dm:{ANA}"
         msg(dm2, ANA, "¿Cómo me oís?", 25 * 60, 0, to=BASE, snr=8.5, rssi=-71)
-        msg(dm2, BASE, "BASE te oye directo: SNR 8.5 dB, RSSI -71 dBm (señal buena).", 25 * 60 - 6, to=ANA,
+        msg(dm2, BASE, "BASE te oye directo: SNR 8.5 dB, RSSI -71 dBm (buena).", 25 * 60 - 6, to=ANA,
             out=True, status="entregado", origin="bot")
 
         # rastros (hora a hora, con un poco de zigzag)
