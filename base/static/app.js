@@ -652,6 +652,7 @@ function tile(label, value, { warn = false, nBars = null, grow = 1 } = {}) {
 function textBtn(label, onClick, cls = "") { const b = el("button", "tbtn " + cls, label); b.onclick = onClick; return b; }
 
 function renderCard() {
+  drawTrace();
   const box = $("card");
   const n = MAP.selected != null ? S.nodes.get(MAP.selected) : null;
   if (!n || S.view !== "map") { box.classList.add("hidden"); return; }
@@ -787,6 +788,46 @@ async function traceTo(n) {
   catch (e) { MAP.note = "✗ " + e.message; }
   renderCard();
 }
+/** Los saltos de la ida (o la vuelta) de la última medición hasta `num`: {from, to, snr en dB o null}. */
+function traceHops(num, towards) {
+  const r = TRACE.result || {};
+  const q4 = (v) => (v == null || v === -128 ? null : v / 4);
+  const path = [towards ? TRACE.me : num, ...((towards ? r.route : r.routeBack) || []), towards ? num : TRACE.me];
+  const snr = (towards ? r.snrTowards : r.snrBack) || [];
+  return path.slice(0, -1).map((from, i) => {
+    let s = q4(snr[i]);
+    if (!towards && i === path.length - 2 && s == null && r.rxSnr != null) s = r.rxSnr;
+    return { from, to: path[i + 1], snr: s };
+  });
+}
+/**
+ * La medición en el mapa: la ida con una línea llena de un color y la vuelta punteada de otro. En cada tramo,
+ * un punto con el color de su SNR (verde, amarillo, rojo; gris si no se sabe). Los tramos con un nodo sin
+ * posición (o un repetidor que no se anotó) no se dibujan.
+ */
+function drawTrace() {
+  if (MAP.traceLayer) { MAP.traceLayer.remove(); MAP.traceLayer = null; }
+  const num = MAP.selected;
+  if (!MAP.map || S.view !== "map" || num == null || TRACE.node !== num || TRACE.state !== "done" || !TRACE.result) return;
+  const pos = (k) => { const x = S.nodes.get(k); return x && x.lat != null ? [x.lat, x.lon] : null; };
+  const g = L.layerGroup();
+  const vuelta = traceHops(num, false);
+  const hasBack = (TRACE.result.routeBack || TRACE.result.snrBack || []).length || vuelta.some((x) => x.snr != null);
+  const legs = [[traceHops(num, true), css("--trace-ida"), null, 4, 0.4, "Ida"]];
+  if (hasBack) legs.push([vuelta, css("--trace-vuelta"), "7 6", 3, 0.6, "Vuelta"]);
+  for (const [hops, color, dash, weight, at, label] of legs) {
+    for (const h of hops) {
+      const a = pos(h.from), b = pos(h.to);
+      if (!a || !b) continue;
+      const tip = `${label}: ${nodeShort(h.from)} → ${nodeShort(h.to)} · ${h.snr == null ? "SNR ?" : `SNR ${h.snr.toFixed(1)} dB`}`;
+      L.polyline([a, b], { color, weight, opacity: 0.9, dashArray: dash }).bindTooltip(tip, { sticky: true }).addTo(g);
+      const m = [a[0] + (b[0] - a[0]) * at, a[1] + (b[1] - a[1]) * at];
+      L.circleMarker(m, { radius: 6, color, weight: 2, fillColor: css("--snr-" + (h.snr == null ? "unk" : snrClass(h.snr))),
+        fillOpacity: 1 }).bindTooltip(tip).addTo(g);
+    }
+  }
+  MAP.traceLayer = g.addTo(MAP.map);
+}
 /** Calidad de un salto por su SNR (dB): mismos cortes que CalandriApp (mesh/TraceRoute.kt). */
 function snrClass(snr) { return snr == null ? "unk" : snr >= -5 ? "good" : snr >= -12 ? "fair" : "bad"; }
 function traceView(n) {
@@ -795,16 +836,7 @@ function traceView(n) {
   if (TRACE.state === "pending") { box.append(el("div", "big2", "Midiendo…"), el("div", "muted", "puede tardar hasta 90 s")); return box; }
   if (TRACE.state === "failed") { box.append(el("div", "big2 warn", "Sin respuesta"), el("div", "muted", "No volvió en 90 s. Puede estar lejos, apagado o sin saltos libres.")); return box; }
   const r = TRACE.result || {};
-  const q4 = (v) => (v == null || v === -128 ? null : v / 4);
-  const hops = (towards) => {
-    const path = [towards ? TRACE.me : n.num, ...((towards ? r.route : r.routeBack) || []), towards ? n.num : TRACE.me];
-    const snr = (towards ? r.snrTowards : r.snrBack) || [];
-    return path.slice(0, -1).map((from, i) => {
-      let s = q4(snr[i]);
-      if (!towards && i === path.length - 2 && s == null && r.rxSnr != null) s = r.rxSnr;
-      return { from, to: path[i + 1], snr: s };
-    });
-  };
+  const hops = (towards) => traceHops(n.num, towards);
   // Cada salto con el color de su SNR: verde bueno, amarillo justo, rojo flojo (los mismos cortes que la app).
   const chain = (h) => {
     const d = el("div", "chain");
@@ -816,8 +848,8 @@ function traceView(n) {
     return d;
   };
   const ida = hops(true), vuelta = hops(false);
-  box.append(el("div", "label", "Ida"), chain(ida));
-  if ((r.routeBack || r.snrBack || []).length || vuelta.some((x) => x.snr != null)) box.append(el("div", "label", "Vuelta"), chain(vuelta));
+  box.append(el("div", "label leg ida", "Ida"), chain(ida));
+  if ((r.routeBack || r.snrBack || []).length || vuelta.some((x) => x.snr != null)) box.append(el("div", "label leg vuelta", "Vuelta"), chain(vuelta));
   const all = [...ida, ...vuelta].filter((x) => x.snr != null);
   if (all.length) {
     const worst = all.reduce((a, b) => (b.snr < a.snr ? b : a));

@@ -9,6 +9,7 @@ import io
 import logging
 import math
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -372,6 +373,10 @@ def coverage(tiles: Tiles, lat: float, lon: float, ant: Antenna, freq_mhz: float
         if w > 0 and h > 0:
             dst[dy0:dy0 + h, dx0:dx0 + w] = t[sy0:sy0 + h, sx0:sx0 + w]
 
+    # Bajar los que falten en paralelo (de a uno, la primera vez en una zona eran 20-30 s); después se leen del disco.
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        list(ex.map(lambda k: tiles.dem(*k[1:]) if k[0] == "dem" else tiles.cover(*k[1:]),
+                    [(kind, tx, ty) for tx, ty in tl for kind in ("dem", "cover")]))
     for i, (tx, ty) in enumerate(tl):
         progress(i, len(tl))
         t = tiles.dem(tx, ty)
@@ -453,7 +458,7 @@ def coverage(tiles: Tiles, lat: float, lon: float, ant: Antenna, freq_mhz: float
     alpha = np.where(covered, 0x9C, 0).astype(np.uint8)
     img = np.dstack([rgb.astype(np.uint8), alpha])
     buf = io.BytesIO()
-    Image.fromarray(img, "RGBA").save(buf, "PNG", optimize=True)
+    Image.fromarray(img, "RGBA").save(buf, "PNG", compress_level=6)  # optimize tardaba 1 s más
     north, west = lat_lon_of_px(x0, y0)
     south, east = lat_lon_of_px(x0 + n, y0 + n)
     return {"png": buf.getvalue(), "north": north, "west": west, "south": south, "east": east,

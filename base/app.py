@@ -260,17 +260,25 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
                  coverAttribution=terrain.COVER_ATTRIBUTION)
         return r
 
+    cover_cache: dict = {}  # mismo lugar, antena y radio: el mismo resultado (volver a abrirlo es instantáneo)
+
     @app.get("/api/coverage/{node}")
     def coverage(node: int):
         n = node_pos(node)
         a, guess = ant_of(node)
         lora = radio.lora()
-        r = terrain.coverage(tiles, n["lat"], n["lon"], a, lora.get("freqMHz", 915.0), lora.get("preset", "LONG_FAST"))
+        freq, preset = lora.get("freqMHz", 915.0), lora.get("preset", "LONG_FAST")
+        key = (round(n["lat"], 4), round(n["lon"], 4), tuple(sorted(a.__dict__.items())), freq, preset)
+        if key in cover_cache:
+            return {**cover_cache[key], "guess": guess}
+        r = terrain.coverage(tiles, n["lat"], n["lon"], a, freq, preset)
         if "error" in r:
             raise HTTPException(503, r["error"])
         r["png"] = "data:image/png;base64," + base64.b64encode(r["png"]).decode()
-        r["guess"] = guess
-        return r
+        if len(cover_cache) >= 20:
+            cover_cache.pop(next(iter(cover_cache)))
+        cover_cache[key] = r
+        return {**r, "guess": guess}
 
     # --- mensajes rápidos, waypoints, grupo y la base ---
     @app.get("/api/canned")
