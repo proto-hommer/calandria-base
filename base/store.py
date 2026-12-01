@@ -60,6 +60,12 @@ CREATE TABLE IF NOT EXISTS antennas (
     data  TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS antennas_shared (
+    num   INTEGER PRIMARY KEY,       -- la que mandó su dueño por el canal del grupo (CALANDRIA/1;ant=…)
+    data  TEXT NOT NULL,
+    ts    REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS group_members (
     num   INTEGER NOT NULL,          -- oído por el canal privado de ese grupo
     fp    TEXT NOT NULL,             -- huella del grupo (nombre + clave), ver group.fingerprint
@@ -233,6 +239,21 @@ class Store:
                 self.db.execute("INSERT INTO antennas VALUES (?, ?) ON CONFLICT(num) DO UPDATE SET data = excluded.data",
                                 (num, json.dumps(data)))
             self.db.commit()
+
+    def shared_antennas(self) -> dict[int, dict]:
+        with self.lock:
+            return {r["num"]: json.loads(r["data"]) for r in self.db.execute("SELECT * FROM antennas_shared").fetchall()}
+
+    def set_shared_antenna(self, num: int, data: dict) -> bool:
+        """True si cambió."""
+        with self.lock:
+            old = self.db.execute("SELECT data FROM antennas_shared WHERE num = ?", (num,)).fetchone()
+            if old and json.loads(old["data"]) == data:
+                return False
+            self.db.execute("INSERT INTO antennas_shared VALUES (?, ?, ?) ON CONFLICT(num) DO UPDATE SET "
+                            "data = excluded.data, ts = excluded.ts", (num, json.dumps(data), time.time()))
+            self.db.commit()
+            return True
 
     def add_member(self, num: int) -> bool:
         with self.lock:

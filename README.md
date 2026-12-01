@@ -77,6 +77,9 @@ Las mismas cuentas que la app. Se carga la **antena** de cada nodo (ganancia, al
 la ciudad; y **Perfil** muestra el corte del terreno entre la base y el nodo, con la línea de vista, la
 zona de Fresnel, el margen y si el enlace **pasa**. El relieve (SRTM) y el monte y la ciudad
 ([calandria-datos](https://github.com/proto-hommer/calandria-datos)) se bajan solos la primera vez.
+La antena de la base se le pasa al grupo por el canal privado, y las que cargan los demás en CalandriApp o en
+su base llegan solas ("la cargó su dueño"); lo cargado a mano acá les gana. Si el perfil usa una antena de
+la base supuesta, el botón **Cargar la antena de la base** abre el formulario y vuelve al perfil.
 
 <p align="center">
   <img src="docs/img/ficha.png" alt="Ficha de un nodo con Medir señal" width="52%"/>

@@ -18,6 +18,9 @@ from .auth import COOKIE, LOGIN_PAGE, Auth
 from .bot import Bot
 from .radio import Radio
 from .store import Store
+import logging
+
+log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -212,9 +215,15 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
         return store.waypoints()
 
     # --- antena, alcance, perfil y cobertura (como la ficha de la app) ---
+    def all_antennas() -> dict:
+        """Las cargadas acá y, para los demás, las que compartió su dueño por el grupo (con shared: true)."""
+        out = {n: {**a, "shared": True} for n, a in store.shared_antennas().items()}
+        out.update(store.antennas())
+        return out
+
     @app.get("/api/antennas")
     def antennas():
-        return store.antennas()
+        return all_antennas()
 
     @app.post("/api/antenna/{node}")
     def antenna_set(node: int, body: dict | None = None):
@@ -223,13 +232,18 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
             if not (-10 <= a.gainDbi <= 30 and 0 <= a.heightM <= 500 and 0 <= a.cableDb <= 30 and 0 <= a.txDbm <= 30):
                 raise HTTPException(400, "Valores fuera de rango")
             store.set_antenna(node, a.__dict__)
+            if node == radio.me and hasattr(radio, "share_my_antenna"):
+                try:
+                    radio.share_my_antenna(force=True)
+                except Exception as e:
+                    log.warning("No pude mandar la antena al grupo: %s", e)
         else:
             store.set_antenna(node, None)
-        return store.antennas()
+        return all_antennas()
 
     def ant_of(num: int) -> tuple[terrain.Antenna, bool]:
         """La antena cargada del nodo, o la de uno de mano (supuesta)."""
-        a = terrain.Antenna.from_dict(store.antennas().get(num))
+        a = terrain.Antenna.from_dict(store.antennas().get(num) or store.shared_antennas().get(num))
         return (a, False) if a else (terrain.HANDHELD, True)
 
     def node_pos(num: int) -> dict:

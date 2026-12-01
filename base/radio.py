@@ -178,6 +178,39 @@ def node_view(n: dict) -> dict:
     }
 
 
+
+CALANDRIA_PORT = 323  # PRIVATE_APP + 67: identidad Calandria y antenas compartidas (CalandriApp mesh/Calandria.kt)
+
+
+def antenna_text(a: dict) -> str:
+    def num(v):
+        v = float(v)
+        return str(int(v)) if v == int(v) else f"{v:.1f}"
+    return "CALANDRIA/1;ant=" + ",".join([num(a.get("gainDbi", 2)), num(a.get("heightM", 1.5)), num(a.get("cableDb", 0)),
+                                         str(int(a.get("txDbm", 22))), "1" if a.get("gpsHeight") else "0"])
+
+
+def parse_antenna(payload) -> dict | None:
+    """La antena de un "CALANDRIA/1;ant=…", o None si no es eso o trae valores imposibles."""
+    try:
+        s = bytes(payload).decode("utf-8")
+    except (UnicodeDecodeError, TypeError, ValueError):
+        return None
+    parts = s.split(";")
+    if not parts or not parts[0].startswith("CALANDRIA/"):
+        return None
+    f = next((p[4:] for p in parts[1:] if p.startswith("ant=")), None)
+    if f is None:
+        return None
+    v = f.split(",")
+    try:
+        gain, height, cable, tx = float(v[0]), float(v[1]), float(v[2]), int(v[3])
+    except (IndexError, ValueError):
+        return None
+    if not (-10 <= gain <= 30 and 0 <= height <= 500 and 0 <= cable <= 30 and 1 <= tx <= 30):
+        return None
+    return {"gainDbi": gain, "heightM": height, "cableDb": cable, "txDbm": tx, "gpsHeight": len(v) > 4 and v[4] == "1"}
+
 class Radio:
     def __init__(self, store: Store, port: str | None, ble: str | None = None):
         self.store = store
@@ -303,6 +336,7 @@ class Radio:
                 if self.ble:
                     threading.Thread(target=self._ble_rssi_loop, args=(self.iface,), daemon=True).start()
                 threading.Thread(target=self._watchdog, args=(self.iface,), daemon=True).start()
+                threading.Timer(10, self._share_quiet).start()
                 self._lost.wait()
             except Exception as e:  # puerto ocupado, nodo reiniciándose…
                 log.warning("Sin conexión (%s); reintento en 5 s", e)
@@ -483,6 +517,29 @@ class Radio:
         self._membership()(v)
         self.emit({"type": "node", "node": v})
 
+    # --- antena compartida con el grupo (como CalandriApp, mesh/Calandria.kt) ---
+    def share_my_antenna(self, force: bool = False):
+        """La antena de la base al grupo: al guardarla y al conectar si cambió o pasaron 12 h. Broadcast por el
+        primario (el canal privado del grupo): CALANDRIA/1;ant=<dBi>,<m>,<cable dB>,<dBm>,<gps 0/1>."""
+        if not (self.iface and self.connected and self.me is not None):
+            return
+        a = self.store.antennas().get(self.me)
+        if not a:
+            return
+        text = antenna_text(a)
+        last = getattr(self, "_ant_sent", (0.0, ""))
+        if not force and last[1] == text and time.time() - last[0] < 12 * 3600:
+            return
+        self.iface.sendData(text.encode(), destinationId=BROADCAST, portNum=CALANDRIA_PORT, channelIndex=0, wantAck=False)
+        self._ant_sent = (time.time(), text)
+        log.info("Antena de la base al grupo: %s", text)
+
+    def _share_quiet(self):
+        try:
+            self.share_my_antenna()
+        except Exception as e:
+            log.warning("No pude mandar la antena: %s", e)
+
     def _on_receive(self, packet=None, interface=None):
         if interface is not self.iface or not packet:
             return
@@ -516,6 +573,12 @@ class Radio:
             n = (self.iface.nodesByNum or {}).get(frm)
             if n:
                 self._on_node(node=n, interface=self.iface)
+        if port in (CALANDRIA_PORT, str(CALANDRIA_PORT)):
+            a = parse_antenna(d.get("payload") or b"")
+            # Solo por el primario (el canal del grupo) y de otro nodo: la de la base se carga acá.
+            if a and frm not in (None, self.me) and packet.get("channel", 0) == 0 and self.store.set_shared_antenna(frm, a):
+                self.emit({"type": "antennas"})
+            return
         if port == "TEXT_MESSAGE_APP":
             text = d.get("text")
             if text is None:

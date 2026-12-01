@@ -891,11 +891,14 @@ function errLine(box, msg) { box.querySelector(".err")?.remove(); box.append(el(
 // ==================== antena (ANTENA DE …) ====================
 const ANT = { list: {} };
 async function loadAntennas() { try { ANT.list = await api("/api/antennas"); } catch {} }
-function antennaDialog(n) {
+function antennaDialog(n, onSaved) {
   const a = ANT.list[n.num] || { gainDbi: 2, heightM: 1.5, cableDb: 0, txDbm: 22 };
   const gain = inp("number", a.gainDbi, { step: "0.5" }), height = inp("number", a.heightM, { step: "0.5", min: 0 });
   const cable = inp("number", a.cableDb, { step: "0.5", min: 0 }), power = inp("number", a.txDbm, { step: 1, min: 0, max: 30 });
-  const body = [el("p", "muted", "Meshtastic no manda la ganancia ni la altura de la antena: se cargan acá y sirven para el alcance y el perfil."),
+  const mine = n.num === S.me?.num;
+  const body = [el("p", "muted", "Meshtastic no manda la ganancia ni la altura de la antena: se cargan acá y sirven para el alcance y el perfil."
+    + (mine ? " La de la base se le pasa al grupo: CalandriApp y las otras bases la usan sin cargarla."
+      : a.shared ? " Estos datos los cargó su dueño y llegaron por el grupo; si los cambiás, los tuyos les ganan." : "")),
     field("Ganancia (dBi)", gain), field("Altura sobre el suelo (m)", height), field("Pérdida del cable (dB)", cable), field("Potencia (dBm)", power)];
   const m = modal(`Antena de ${(n.short || n.id).toUpperCase()}`, body, [
     ["Cancelar", "", null],
@@ -904,7 +907,7 @@ function antennaDialog(n) {
       try {
         ANT.list = await api(`/api/antenna/${n.num}`, { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ gainDbi: +gain.value, heightM: +height.value, cableDb: +cable.value, txDbm: +power.value }) });
-        if (MAP.rangeNode === n.num) startRange(n); else renderCard();
+        if (onSaved) onSaved(); else if (MAP.rangeNode === n.num) startRange(n); else renderCard();
       } catch (e) { errLine(m.content, e.message); return false; }
     }],
   ]);
@@ -918,7 +921,7 @@ function antennaLine(n) {
   const maxLoss = a.txDbm + a.gainDbi - a.cableDb + 2 - sens - 10;
   const horizon = 4120 * (Math.sqrt(ht) + Math.sqrt(rxH));
   const reach = (loss) => Math.min(10 ** ((loss + 20 * Math.log10(ht) + 20 * Math.log10(rxH)) / 40), 10 ** ((loss - 20 * Math.log10(915) + 27.55) / 20), horizon);
-  return `Antena ${fmtNum(a.gainDbi)} dBi a ${fmtNum(a.heightM)} m · alcance ≈ ${fmtDist(reach(maxLoss - 20))} ciudad, ${fmtDist(reach(maxLoss))} campo`;
+  return `Antena ${fmtNum(a.gainDbi)} dBi a ${fmtNum(a.heightM)} m${a.shared ? " (la cargó su dueño)" : ""} · alcance ≈ ${fmtDist(reach(maxLoss - 20))} ciudad, ${fmtDist(reach(maxLoss))} campo`;
 }
 async function startRange(n) {
   stopRange();
@@ -960,11 +963,19 @@ async function profileDialog(n) {
   if (r.diffractionDb >= 1) p(`Pérdida extra por el relieve ≈ ${Math.round(r.diffractionDb)} dB (difracción).`);
   if (r.clutterDb >= 1) p(`Pérdida por monte o ciudad alrededor de las antenas ≈ ${Math.round(r.clutterDb)} dB.`);
   const end = (name, ground, a, guess) => `${name}: terreno ${Math.round(ground)} m, antena a ${fmtNum(a.heightM)} m${guess ? " (supuesta, de mano)" : ""}`;
+  // Sin la antena de la base el cálculo supone una de mano: cargarla desde acá y volver al perfil.
+  if (r.aGuess && isAdmin() && S.me) {
+    const b = el("button", "tbtn", "Cargar la antena de la base");
+    b.onclick = () => { m.close(); antennaDialog(S.nodes.get(S.me.num) || S.me, () => profileDialog(n)); };
+    holder.append(b);
+  }
   p(end(r.aName, r.ground[0], r.aAnt, r.aGuess), "dim"); p(end(r.bName, r.ground[r.ground.length - 1], r.bAnt, r.bGuess), "dim");
   p(`Frecuencia ${r.freqMHz.toFixed(3).replace(".", ",")} MHz`, "dim");
   p((r.obstacles ? "Estimado con el relieve del SRTM (≈30 m) y el monte y la ciudad de WorldCover (en verde, arriba del terreno). "
     : "Estimado con el relieve del SRTM (≈30 m), sin monte ni ciudad (no están los datos de la zona). ")
-    + "Un margen de 10 dB o más es lo que da un enlace estable." + (r.aGuess || r.bGuess ? " Con los datos de antena (Antena en la ficha) el cálculo mejora." : ""), "dim");
+    + "Un margen de 10 dB o más es lo que da un enlace estable."
+    + (r.aGuess ? " La antena de la base es supuesta: cargala y el cálculo mejora (y se le pasa al grupo)."
+      : r.bGuess ? " La otra antena es supuesta: si su dueño la carga en CalandriApp o en su base, llega sola." : ""), "dim");
   p(r.attribution, "label"); if (r.obstacles) p(r.coverAttribution, "label");
   m.box.classList.add("wide");
 }
@@ -1367,6 +1378,7 @@ function connectWs() {
       if (n) { n.lat = ev.lat; n.lon = ev.lon; n.lastHeard = Math.max(n.lastHeard || 0, ev.ts); scheduleNodes(); }
     } else if (ev.type === "bot") renderBot(ev.bot);
     else if (ev.type === "trace") { Object.assign(TRACE, ev.trace); renderCard(); }
+    else if (ev.type === "antennas") loadAntennas().then(renderCard);
     else if (ev.type === "measurement") { MAP.measurements.push(ev.measurement); if (MAP.showMeasured) renderMeasured(); updateTools(); }
     else if (ev.type === "waypoints") { MAP.waypoints = ev.waypoints; renderWaypoints(); }
     else if (ev.type === "forget") { S.nodes.delete(ev.node); scheduleNodes(); }
