@@ -350,3 +350,8 @@ pre.chs { font: 500 12px/18px var(--mono); white-space: pre-wrap; margin: 0; }
 .text a.coord { color: var(--me); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .pt-pin { font-size: 24px; line-height: 28px; text-align: center; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
 .pt-pop { display: flex; flex-direction: column; gap: 4px; min-width: 200px; }
+
+/* Limpiar fantasmas (Configuración de la base) */
+.ghosts { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line, rgba(127,127,127,.25)); }
+.ghosts .btn { align-self: flex-start; }
+.ghost-list { margin: 0; padding-left: 18px; max-height: 40vh; overflow-y: auto; font-size: 14px; }

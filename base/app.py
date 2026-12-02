@@ -43,8 +43,8 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     OPEN = {"/login", "/login/invitado", "/static/style.css", "/static/intro.js"}
     # Lo que cambia la base, el grupo o los usuarios: solo administrador.
     ADMIN_POST = ("/api/group/", "/api/base/", "/api/link", "/api/users", "/api/bot", "/api/canned", "/api/favorite/",
-                  "/api/forget/", "/api/antenna/")
-    ADMIN_GET = ("/api/users", "/api/bot", "/api/link/scan")
+                  "/api/forget/", "/api/antenna/", "/api/ghosts")
+    ADMIN_GET = ("/api/users", "/api/bot", "/api/link/scan", "/api/ghosts")
     # La IA: con usuario (no los invitados).
     AI = ("/api/ask", "/asistente")
 
@@ -201,6 +201,15 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     def forget(node: int):
         act(radio.forget, node)
         return {"ok": True}
+
+    @app.get("/api/ghosts")
+    def ghosts():
+        return radio.ghosts()
+
+    @app.post("/api/ghosts/forget")
+    def ghosts_forget(body: dict):
+        nums = [int(x) for x in (body.get("nums") or []) if isinstance(x, int)]
+        return {"forgotten": act(radio.forget_ghosts, nums)}
 
     @app.get("/api/measurements")
     def measurements(days: float = 30):

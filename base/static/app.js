@@ -1245,8 +1245,41 @@ async function baseConfigCard() {
   reboot.onclick = () => modal("¿Reiniciar la base?", el("p", "muted", "Se apaga y vuelve a prender en unos segundos; la página se reconecta sola. Mientras tanto no recibe nada."),
     [["Cancelar", "", null], ["Reiniciar", "warn", async () => { try { await api("/api/base/reboot", { method: "POST" }); } catch (e) { alert(e.message); } }]]);
   const acts = el("div", "card-acts"); acts.append(save, reboot);
-  c.append(grid, acts);
+  c.append(grid, acts, ghostsBox());
   return c;
+}
+// Limpiar fantasmas: el mismo criterio que la app (repetidos por nombre, o sin oírse hace más de 7 días).
+function ghostsBox() {
+  const box = el("div", "ghosts");
+  const btn = el("button", "btn", "Buscando fantasmas…"); btn.disabled = true;
+  box.append(btn, el("p", "muted small", "Fantasmas: nodos repetidos con el mismo nombre (queda el más reciente; pasa al " +
+    "reflashear o cambiar de placa) y los que no se oyen hace más de 7 días, salvo favoritos e ignorados. Se borran solo " +
+    "de la lista de la base, sin reiniciarla. Si alguno sigue activo, vuelve a aparecer cuando transmita."));
+  const load = async () => {
+    let g;
+    try { g = await api("/api/ghosts"); } catch (e) { btn.textContent = "Fantasmas: " + e.message; return; }
+    btn.textContent = g.length ? `Limpiar fantasmas (${g.length})` : "Sin fantasmas";
+    btn.disabled = !g.length;
+    btn.onclick = () => {
+      const list = el("ul", "ghost-list");
+      for (const n of g) list.append(el("li", "", `${n.short || n.id} · ${n.long || "sin nombre"} — ` +
+        (n.why === "repetido" ? "hay otro con el mismo nombre más nuevo" : `no se oye ${ago(n.lastHeard)}`)));
+      modal("Limpiar fantasmas", [el("p", "", `Se olvidan ${g.length} nodos:`), list], [
+        ["Cancelar", "", null],
+        ["Limpiar", "warn", async () => {
+          try {
+            const r = await postJson("/api/ghosts/forget", { nums: g.map((n) => n.num) });
+            for (const n of g) S.nodes.delete(n.num);
+            renderNodes(); renderMap(); renderTop();
+            btn.textContent = `Olvidados ${r.forgotten} ✓`; btn.disabled = true;
+            setTimeout(load, 3000);
+          } catch (e) { alert(e.message); }
+        }],
+      ]);
+    };
+  };
+  load();
+  return box;
 }
 function applyGroupDialog(title, text, call) {
   modal(title, [el("p", "", text), el("p", "muted", "Se reemplazan los canales de la base y su radio. La base puede reiniciarse; la página se reconecta sola.")], [

@@ -174,10 +174,13 @@ def node_view(n: dict) -> dict:
         "voltage": dm.get("voltage"),
         "chUtil": dm.get("channelUtilization"),
         "favorite": bool(n.get("isFavorite")),
+        "ignored": bool(n.get("isIgnored")),
         "mqtt": bool(n.get("viaMqtt")),
     }
 
 
+
+GHOST_STALE_DAYS = 7  # como la app (MeshViewModel.GHOST_STALE_DAYS)
 
 CALANDRIA_PORT = 323  # PRIVATE_APP + 67: identidad Calandria y antenas compartidas (CalandriApp mesh/Calandria.kt)
 
@@ -729,6 +732,41 @@ class Radio:
         if n and (n.get("user") or {}).get("id"):
             (self.iface.nodes or {}).pop(n["user"]["id"], None)
         self.emit({"type": "forget", "node": num})
+
+    def ghosts(self, now: float | None = None) -> list[dict]:
+        """
+        Posibles fantasmas, con el mismo criterio que CalandriApp: otro nodo con el mismo nombre largo
+        se oyó más recientemente (reflasheo o cambio de placa: cambia el número y el viejo queda), o no
+        se oye hace más de GHOST_STALE_DAYS días. Nunca la base, ni favoritos ni ignorados (un ignorado
+        borrado vuelve sin estar ignorado).
+        """
+        now = now or time.time()
+        every = self.nodes()
+        all_ = [n for n in every if n.get("num") != self.me and not n.get("favorite") and not n.get("ignored")]
+        out = {}
+        for n in all_:
+            heard = n.get("lastHeard") or 0
+            name = n.get("long") or ""
+            newer = [o for o in every if o.get("num") != n["num"] and name and o.get("long") == name
+                     and (o.get("lastHeard") or 0) > heard]
+            if newer:
+                out[n["num"]] = {**n, "why": "repetido"}
+            elif heard > 0 and now - heard > GHOST_STALE_DAYS * 86400:
+                out[n["num"]] = {**n, "why": "viejo"}
+        return list(out.values())
+
+    def forget_ghosts(self, nums: list[int]) -> int:
+        """Olvida los pedidos que sigan siendo fantasmas (la lista pudo cambiar desde que se mostró)."""
+        if not (self.iface and self.connected):
+            raise RuntimeError("La base no está conectada")
+        ok = {g["num"] for g in self.ghosts()}
+        done = 0
+        for num in nums:
+            if num in ok:
+                self.forget(num)
+                done += 1
+                time.sleep(0.2)
+        return done
 
     # --- la radio del nodo ---
 
