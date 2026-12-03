@@ -820,14 +820,23 @@ function drawTrace() {
   const legs = [[traceHops(num, true), css("--trace-ida"), null, 4, 0.4, "Ida"]];
   if (hasBack) legs.push([vuelta, css("--trace-vuelta"), "7 6", 3, 0.6, "Vuelta"]);
   for (const [hops, color, dash, weight, at, label] of legs) {
+    // Un repetidor sin identificar (0xffffffff) o sin posición no corta la línea: se puentea desde el último
+    // nodo con posición hasta el próximo, más tenue, y en el punto va el peor SNR conocido de ese tramo.
+    let start = null, skipped = 0, worst = null;
     for (const h of hops) {
-      const a = pos(h.from), b = pos(h.to);
-      if (!a || !b) continue;
-      const tip = `${label}: ${nodeShort(h.from)} → ${nodeShort(h.to)} · ${h.snr == null ? "SNR ?" : `SNR ${h.snr.toFixed(1)} dB`}`;
-      L.polyline([a, b], { color, weight, opacity: 0.9, dashArray: dash }).bindTooltip(tip, { sticky: true }).addTo(g);
+      if (start == null) { if (!pos(h.from)) { skipped++; continue; } start = h.from; }
+      if (h.snr != null && (worst == null || h.snr < worst)) worst = h.snr;
+      const b = pos(h.to);
+      if (!b) { skipped++; continue; }
+      const a = pos(start);
+      const via = skipped ? ` (por ${skipped} repetidor${skipped === 1 ? "" : "es"} sin posición o sin identificar)` : "";
+      const tip = `${label}: ${nodeShort(start)} → ${nodeShort(h.to)}${via} · ${worst == null ? "SNR ?" : `SNR ${worst.toFixed(1)} dB`}`;
+      L.polyline([a, b], { color, weight, opacity: skipped ? 0.5 : 0.9, dashArray: skipped ? "2 6" : dash })
+        .bindTooltip(tip, { sticky: true }).addTo(g);
       const m = [a[0] + (b[0] - a[0]) * at, a[1] + (b[1] - a[1]) * at];
-      L.circleMarker(m, { radius: 6, color, weight: 2, fillColor: css("--snr-" + (h.snr == null ? "unk" : snrClass(h.snr))),
+      L.circleMarker(m, { radius: 6, color, weight: 2, fillColor: css("--snr-" + (worst == null ? "unk" : snrClass(worst))),
         fillOpacity: 1 }).bindTooltip(tip).addTo(g);
+      start = h.to; skipped = 0; worst = null;
     }
   }
   MAP.traceLayer = g.addTo(MAP.map);
