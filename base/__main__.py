@@ -33,7 +33,12 @@ def main():
         Path(a.db).unlink(missing_ok=True)  # cada vez desde cero, con la hora de ahora
         Path(a.db).parent.mkdir(parents=True, exist_ok=True)
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    # En la ventana y también en data/base.log (1 MB, guarda 3 anteriores), para ver después qué pasó.
+    from logging.handlers import RotatingFileHandler
+    Path(a.db).parent.mkdir(parents=True, exist_ok=True)
+    logfile = RotatingFileHandler(Path(a.db).parent / "base.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s",
+                        handlers=[logging.StreamHandler(), logfile])
     logging.getLogger("meshtastic").setLevel(logging.WARNING)
     store = Store(Path(a.db))
     if a.demo:

@@ -248,9 +248,13 @@ function statusText(m) {
   const s = m.status || "";
   if (s === "entregado") return " · ✓✓ entregado";
   if (s === "repetido") return m.to_num === 0xffffffff ? " · ✓ salió" : " · ✓ repetido";
+  if (quietBroadcast(m)) return " · salió, nadie cerca lo repitió";
   if (s.startsWith("error:")) return " · ✗ " + errorText(s.slice(6));
   return " · enviando…";
 }
+// A todo el canal no hay acuse real: el nodo lo da por entregado si oye a un vecino repetirlo. Si no oye
+// a nadie, marca MAX_RETRANSMIT, pero el mensaje salió igual (pudo llegar o no): no es un error.
+const quietBroadcast = (m) => m.to_num === 0xffffffff && ["error:MAX_RETRANSMIT", "error:TIMEOUT", "error:NO_RESPONSE"].includes(m.status);
 function errorText(e) {
   return ({ MAX_RETRANSMIT: "no hubo respuesta", NO_RESPONSE: "no hubo respuesta", PKI_FAILED: "falta la clave pública del destino",
     PKI_UNKNOWN_PUBKEY: "falta la clave pública del destino", NO_CHANNEL: "sin canal", TOO_LARGE: "muy largo",
@@ -279,7 +283,7 @@ function renderMsgs() {
       av.style.color = color; av.style.background = `color-mix(in srgb, ${color} 16%, transparent)`;
       row.append(av);
     }
-    const failed = (m.status || "").startsWith("error:");
+    const failed = (m.status || "").startsWith("error:") && !quietBroadcast(m);
     const b = el("div", "bubble" + (failed ? " failed" : ""));
     if (!mine && color) b.style.borderColor = `color-mix(in srgb, ${color} 55%, transparent)`;
     if (!mine && isCh) {
