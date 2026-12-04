@@ -570,9 +570,13 @@ class Radio:
                     self._on_node(node=n, interface=self.iface)
         # Del grupo = favorito en la base (CalandriApp marca así a los del grupo) o se lo oyó hablar a todos por
         # un canal privado: los ajenos no tienen su clave. Cada grupo anota a los suyos.
+        # No con los que el nodo tenía guardados y entrega al conectar: pudo oírlos con otros canales (recién
+        # reseteado el primario es LongFast), y el índice que traen ya no es el de ahora.
         ch = packet.get("channel", 0)
         fp = next((f for i, f in self._groups() if i == ch), None)
-        if d and to == BROADCAST and fp and frm != self.me and self.store.add_group_member(frm, fp):
+        settled = time.time() - getattr(self, "_connected_at", 0) > 15
+        if d and to == BROADCAST and fp and settled and frm != self.me and self.store.add_group_member(frm, fp):
+            log.info("Del grupo (oído por el canal %s, %s): %s", ch, port, frm)
             n = (self.iface.nodesByNum or {}).get(frm)
             if n:
                 self._on_node(node=n, interface=self.iface)
