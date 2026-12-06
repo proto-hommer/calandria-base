@@ -66,7 +66,7 @@ Se ven los waypoints del grupo, y con **clic derecho** (o mantener apretado en e
 <p><img src="docs/img/titulos/s-la-ficha-de-un-nodo.png" alt="La ficha de un nodo" height="26"/></p>
 
 Tocando un nodo: cuándo se lo oyó, el enlace con sus barras y la distancia desde la base. **Mensaje**,
-**Medir señal** (como el MK1: la ida y la vuelta con el SNR de cada salto, cómo es el enlace y cuál es el
+**Trazar ruta** (como el MK1: la ida y la vuelta con el SNR de cada salto, cómo es el enlace y cuál es el
 salto más débil) y **Más**: batería, SNR, rastro, ★ favorito, pedir datos y olvidar. **Ocultar 1 min**
 lo saca del mapa un minuto, para que no tape lo que querés mostrar.
 
@@ -82,7 +82,7 @@ su base llegan solas ("la cargó su dueño"); lo cargado a mano acá les gana. S
 la base supuesta, el botón **Cargar la antena de la base** abre el formulario y vuelve al perfil.
 
 <p align="center">
-  <img src="docs/img/ficha.png" alt="Ficha de un nodo con Medir señal" width="52%"/>
+  <img src="docs/img/ficha.png" alt="Ficha de un nodo con Trazar ruta" width="52%"/>
   &nbsp;
   <img src="docs/img/perfil.png" alt="Perfil del terreno entre la base y un nodo" width="41%"/>
 </p>

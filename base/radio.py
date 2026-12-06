@@ -20,7 +20,7 @@ from .store import BROADCAST, Store, conv_of
 log = logging.getLogger("base.radio")
 
 MAX_TEXT_BYTES = 200  # lo que entra cómodo en un paquete (el máximo del payload es 233)
-TRACE_TIMEOUT_S = 90   # "Medir señal": como en el MK1, puede tardar hasta 90 s
+TRACE_TIMEOUT_S = 90   # "Trazar ruta": como en el MK1, puede tardar hasta 90 s
 TRACE_COOLDOWN_S = 30  # una a la vez y con pausa: cada medición ocupa la radio de la zona
 ASK_COOLDOWN_S = 60    # "Pedir datos": como mucho una por minuto
 CONNECT_TIMEOUT_S = 60  # la librería espera 5 min a un nodo que no termina de conectar: reintentar antes
@@ -228,7 +228,7 @@ class Radio:
         self.listeners: list[Callable[[dict], None]] = []
         self.on_text: list[Callable[[dict], None]] = []  # para el bot: cada mensaje de texto nuevo que llega
         self._lost = threading.Event()
-        self.trace = {"node": None, "state": None, "sent": 0.0, "result": None}  # la última "Medir señal"
+        self.trace = {"node": None, "state": None, "sent": 0.0, "result": None}  # la última "Trazar ruta"
         self.asked: dict[int, float] = {}
         pub.subscribe(self._on_receive, "meshtastic.receive")
         pub.subscribe(self._on_node, "meshtastic.node.updated")
@@ -662,7 +662,7 @@ class Radio:
     # --- acciones sobre un nodo (las mismas de la ficha de la app y del MK1) ---
 
     def trace_to(self, num: int) -> dict:
-        """Medir señal: un traceroute. Uno a la vez, con pausa, solo cuando alguien lo pide."""
+        """Trazar ruta: un traceroute. Uno a la vez, con pausa, solo cuando alguien lo pide."""
         if not (self.iface and self.connected):
             raise RuntimeError("La base no está conectada")
         now = time.time()

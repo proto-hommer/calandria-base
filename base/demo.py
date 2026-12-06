@@ -156,7 +156,7 @@ class DemoRadio(Radio):
                 self.iface.nodesByNum[num]["lastHeard"] = int(time.time() - ago)
 
     def trace_to(self, num: int) -> dict:
-        """Medir señal: una respuesta inventada a los 2 s (directo, o por VGB1 si está lejos)."""
+        """Trazar ruta: una respuesta inventada a los 2 s (directo, o por VGB1 si está lejos)."""
         n = self.iface.nodesByNum.get(num) or {}
         self.trace = {"node": num, "state": "pending", "sent": time.time(), "result": None}
         hops = n.get("hopsAway") or 0

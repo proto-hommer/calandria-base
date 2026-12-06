@@ -702,7 +702,7 @@ function renderCard() {
   const acts = el("div", "card-acts");
   if (!isMe(n)) {
     const m = el("button", "btn primary", "Mensaje"); m.onclick = () => { switchTab("chats"); openConv(`dm:${n.num}`); }; m.style.flex = 1.4;
-    const t = el("button", "btn", "Medir señal"); t.onclick = () => traceTo(n); t.style.flex = 1.2;
+    const t = el("button", "btn", "Trazar ruta"); t.onclick = () => traceTo(n); t.style.flex = 1.2;
     t.disabled = TRACE.state === "pending";
     acts.append(m, t);
   }
@@ -785,7 +785,7 @@ async function showTrack(num) {
 }
 $("trackClear").onclick = () => { if (MAP.track) MAP.track.remove(); MAP.track = null; $("trackClear").classList.add("hidden"); };
 
-// --- Medir señal (como el MK1): IDA y VUELTA con el SNR de cada salto ---
+// --- Trazar ruta (como el MK1): IDA y VUELTA con el SNR de cada salto ---
 const TRACE = { node: null, state: null, result: null, me: null };
 async function traceTo(n) {
   try { Object.assign(TRACE, await api(`/api/trace/${n.num}`, { method: "POST" })); MAP.note = null; }
@@ -845,7 +845,7 @@ function drawTrace() {
 function snrClass(snr) { return snr == null ? "unk" : snr >= -5 ? "good" : snr >= -12 ? "fair" : "bad"; }
 function traceView(n) {
   const box = el("div", "trace");
-  box.append(el("div", "label", "Medir señal"));
+  box.append(el("div", "label", "Trazar ruta"));
   if (TRACE.state === "pending") { box.append(el("div", "big2", "Midiendo…"), el("div", "muted", "puede tardar hasta 90 s")); return box; }
   if (TRACE.state === "failed") { box.append(el("div", "big2 warn", "Sin respuesta"), el("div", "muted", "No volvió en 90 s. Puede estar lejos, apagado o sin saltos libres.")); return box; }
   const r = TRACE.result || {};
@@ -871,7 +871,7 @@ function traceView(n) {
     sum.append(el("span", "snr " + snrClass(worst.snr), q), ` · el más débil: ${nodeShort(worst.from)} → ${nodeShort(worst.to)} ${worst.snr.toFixed(0)} dB`);
     box.append(sum);
   }
-  const again = el("button", "tbtn", "Medir otra vez"); again.onclick = () => traceTo(n); box.append(again);
+  const again = el("button", "tbtn", "Trazar otra vez"); again.onclick = () => traceTo(n); box.append(again);
   return box;
 }
 
