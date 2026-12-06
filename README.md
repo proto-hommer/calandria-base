@@ -88,7 +88,7 @@ la base supuesta, el botón **Cargar la antena de la base** abre el formulario y
 </p>
 <p align="center"><img src="docs/img/alcance.png" alt="Ver alcance: la señal de la base en 25 km, con el relieve" width="90%"/></p>
 <p align="center"><i>Sofi está en la cumbre, a 18 km: el perfil muestra que el cerro tapa la línea de vista, y por eso le llega
-en 3 saltos (Medir señal muestra cuáles). Abajo, el alcance de la base: las sombras rectas son los cerros que
+en 3 saltos (Trazar ruta muestra cuáles). Abajo, el alcance de la base: las sombras rectas son los cerros que
 tapan.</i></p>
 
 <p><img src="docs/img/titulos/s-el-grupo-y-la-base.png" alt="El grupo y la base" height="26"/></p>
