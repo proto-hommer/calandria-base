@@ -167,8 +167,9 @@ o más nuevo, y (para el bot) [Ollama](https://ollama.com).
 
 <p><img src="docs/img/titulos/s-el-bot-y-ollama.png" alt="El bot y Ollama" height="26"/></p>
 
-Bajá [Ollama](https://ollama.com) y el modelo: `ollama pull qwen3:8b` (unos 5 GB; con una placa de video de
-8 GB o una Mac con chip Apple y 16 GB contesta en menos de un segundo).
+Bajá [Ollama](https://ollama.com) y el modelo: `ollama pull nemotron-3.5-bolt:e4b` (unos 8 GB; con una
+placa de video de 8 GB o más, o una Mac con chip Apple y 16 GB, contesta en menos de un segundo). Entiende
+las pruebas de radio ("¿me copian?") y contesta con voseo.
 Ollama queda solo en la PC (`127.0.0.1`, como viene): no hace falta abrirlo a la red.
 
 <p><img src="docs/img/titulos/s-desde-el-celular.png" alt="Desde el celular" height="26"/></p>

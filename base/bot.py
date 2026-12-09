@@ -17,7 +17,7 @@ log = logging.getLogger("base.bot")
 
 DEFAULTS = {
     "enabled": False,
-    "model": "qwen3:8b",
+    "model": "nemotron-3.5-bolt:e4b",
     "ollama": "http://127.0.0.1:11434",
     # Cuándo contesta en cada lugar:
     #   "siempre" | "nombrado" (si lo nombran o le responden) | "pruebas" (solo pruebas de señal) | "nunca"
