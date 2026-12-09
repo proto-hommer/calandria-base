@@ -168,9 +168,8 @@ o más nuevo, y (para el bot) [Ollama](https://ollama.com).
 <p><img src="docs/img/titulos/s-el-bot-y-ollama.png" alt="El bot y Ollama" height="26"/></p>
 
 Bajá [Ollama](https://ollama.com) y el modelo: `ollama pull qwen3:8b` (unos 5 GB; con una placa de video de
-8 GB o una Mac con chip Apple y 16 GB contesta en menos de un segundo). Una segunda base puede usar el
-modelo de otra PC: en **Bot → Ollama** va su dirección (por ejemplo, la de la PC de casa en una red
-privada como Tailscale), y en esa PC Ollama tiene que aceptar conexiones de afuera (`OLLAMA_HOST=0.0.0.0`).
+8 GB o una Mac con chip Apple y 16 GB contesta en menos de un segundo).
+Ollama queda solo en la PC (`127.0.0.1`, como viene): no hace falta abrirlo a la red.
 
 <p><img src="docs/img/titulos/s-desde-el-celular.png" alt="Desde el celular" height="26"/></p>
 
@@ -212,13 +211,12 @@ pasadas a Python con numpy.
   internet es la descarga de mapas, relieve y monte y ciudad (sin datos tuyos).
 - La clave del grupo nunca llega a la página salvo para quien administra (el QR).
 - "Sin usuario" deja leer el chat del grupo y ver las posiciones a quien llegue a la página: por eso no
-  queda abierta a internet. Para entrar desde afuera, una red privada como Tailscale.
+  queda abierta a internet.
 - El bot no ve el mapa ni los mensajes de nadie más que la conversación en la que contesta.
 
 <a id="lo-que-viene"></a>
 <p><img src="docs/img/titulos/lo-que-viene.png" alt="Lo que viene" width="100%"/></p>
 
-- Varias bases en la misma página (por ejemplo, una en casa y otra en el trabajo).
 - Configurar y reiniciar a distancia los otros nodos del grupo (con administración remota de Meshtastic).
 
 <a id="la-familia-calandria"></a>
