@@ -301,7 +301,8 @@ class Bot:
 
     def _chat(self, msgs: list[dict], max_tokens: int = 120) -> str:
         body = json.dumps({"model": self.cfg["model"], "messages": msgs, "stream": False, "think": False,
-                           "keep_alive": -1, "options": {"num_predict": max_tokens, "temperature": 0.6}}).encode()
+                           "keep_alive": -1,
+                           "options": {"num_predict": max_tokens, "temperature": 0.6, "num_ctx": 16384}}).encode()
         req = urllib.request.Request(self.cfg["ollama"] + "/api/chat", body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=180) as r:
             return json.load(r)["message"]["content"].strip()
@@ -311,7 +312,8 @@ class Bot:
         while True:
             if self.cfg["enabled"]:
                 try:
-                    body = json.dumps({"model": self.cfg["model"], "keep_alive": -1}).encode()
+                    body = json.dumps({"model": self.cfg["model"], "keep_alive": -1,
+                                       "options": {"num_ctx": 16384}}).encode()
                     req = urllib.request.Request(self.cfg["ollama"] + "/api/generate", body,
                                                  {"Content-Type": "application/json"})
                     urllib.request.urlopen(req, timeout=180).read()
