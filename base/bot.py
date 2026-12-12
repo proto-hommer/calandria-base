@@ -46,8 +46,11 @@ MODES = ("siempre", "nombrado", "pruebas", "nunca")
 # Pruebas de señal: alguien que estrena nodo, cambia la antena o se suma y quiere saber si lo oyen.
 TEST_RE = re.compile(
     r"\b(prob(ando|amos)|prueba|pruebo|test(ing|eo|eando)?|check|radio ?check|"
-    r"(me|alguien me) (oye|oyen|escucha|escuchan|copia|copian|recibe|reciben)|copian|"
-    r"hay alguien|alguien ahi)\b"
+    r"(me|nos|alguien me) (oye|oyen|oyes|ois|escucha|escuchan|escuchas|copia|copian|copias|"
+    r"recibe|reciben|recibes|recibis|recibiendo|escuchando|oyendo|llega|llegan|llego)|copian|copias|"
+    r"te llega|te llego|(como|que tal) (me|te) (llega|llego|oye|oyes|ois|recibe|recibis|escucha|escuchas)|"
+    r"(me|nos) (estas|esta|estan) (recibiendo|escuchando|oyendo|copiando)|"
+    r"saltos?|senal|snr|rssi|hay alguien|alguien ahi)\b"
 )
 
 
@@ -268,7 +271,10 @@ class Bot:
         who = nodes.get(m["from_num"], {}).get("long") or f"el nodo {m['from_num']:x}"
         where = {"dm": "un mensaje privado", "group": "el canal privado del grupo",
                  "public": "el canal público, que lee cualquiera"}[place]
-        msgs = [{"role": "system", "content": SYSTEM.format(name=me.get("long") or "la base", where=where, who=who) + FACTS}]
+        heard = signal_report(m, "La base", nodes, self.radio.me)
+        msgs = [{"role": "system", "content": SYSTEM.format(name=me.get("long") or "la base", where=where, who=who) + FACTS +
+                 " Cómo te llegó ESTE mensaje, medido por la radio (si preguntan por saltos, señal o cómo los "
+                 f"recibís, contestá con esto y no con valores por defecto): {heard}"}]
         for prev in self.store.recent(m["conv"], self.cfg["history"] + 1):
             if prev["id"] == m["id"]:
                 continue
