@@ -11,7 +11,7 @@ Versión **0.2.4** (alpha) | Windows o Mac | *powered by Meshtastic®*
 El USB es lo más firme; el Bluetooth de la base es **experimental** (ver Opciones).
 
 **¿Nuevo en esto?** Qué es LoRa, una red mesh y Meshtastic, y qué te hace falta, está explicado desde cero en
-[Si recién llegás](https://github.com/proto-hommer/calandriapp#si-recien-llegas), en el repo de CalandriApp.
+[Si recién llegás](https://github.com/proto-hommer/calandriapp#en-dos-minutos), en el repo de CalandriApp.
 
 <p align="center">
   <img src="docs/img/intro-nodos.png" alt="Intro: se escanea el relieve y aparecen los nodos" width="32%"/>
