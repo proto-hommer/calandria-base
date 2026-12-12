@@ -229,6 +229,34 @@ def node_view(n: dict) -> dict:
 GHOST_STALE_DAYS = 7  # como la app (MeshViewModel.GHOST_STALE_DAYS)
 
 CALANDRIA_PORT = 323  # PRIVATE_APP + 67: identidad Calandria y antenas compartidas (CalandriApp mesh/Calandria.kt)
+# PRIVATE_APP + 68: el panel del Calandria MK3 (contrato en el firmware, variants/esp32s3/calandria_mk3/CONTRATO.md).
+# Va y viene solo entre la PC y el nodo conectado: nunca sale por radio.
+PANEL_PORT = 324
+PANEL_PREFIX = "MK3/1;"
+PANEL_MAX_BYTES = 233
+
+
+def panel_check(msg) -> str:
+    """El texto listo para mandar al panel, o ValueError con el motivo."""
+    if not isinstance(msg, str) or not msg.startswith(PANEL_PREFIX):
+        raise ValueError(f"Tiene que empezar con {PANEL_PREFIX}")
+    if len(msg.encode("utf-8")) > PANEL_MAX_BYTES:
+        raise ValueError(f"Muy largo: el máximo son {PANEL_MAX_BYTES} bytes")
+    return msg
+
+
+def panel_text(payload) -> str | None:
+    """El texto de un paquete del panel (bytes, o base64 si vino como dict de protobuf)."""
+    if isinstance(payload, str):
+        import base64
+        try:
+            payload = base64.b64decode(payload)
+        except ValueError:
+            return None
+    try:
+        return bytes(payload).decode("utf-8")
+    except (TypeError, UnicodeDecodeError):
+        return None
 
 
 def antenna_text(a: dict) -> str:
@@ -278,6 +306,10 @@ class Radio:
         self.last_rx = 0.0  # cuándo llegó lo último del nodo (para el vigilante)
         self.listeners: list[Callable[[dict], None]] = []
         self.on_text: list[Callable[[dict], None]] = []  # para el bot: cada mensaje de texto nuevo que llega
+        # Panel MK3: la base solo transporta entre Vlad y el nodo. Se activa cuando el nodo saluda (ev=hola).
+        self.mk3 = False
+        self.mk3_hola: float | None = None
+        self.on_panel: list[Callable[[dict], None]] = []  # {"type": "evento", "texto"} y {"type": "conexion", ...}
         self._lost = threading.Event()
         self.trace = {"node": None, "state": None, "sent": 0.0, "result": None}  # la última "Trazar ruta"
         self.asked: dict[int, float] = {}
@@ -410,6 +442,7 @@ class Radio:
             try:
                 log.info("Conectando a %s…", f"Bluetooth {ble}" if ble and not auto else label)
                 self._lost.clear()
+                self.mk3, self.mk3_hola = False, None
                 if ble:
                     self.iface = _ble_interface()(ble, timeout=CONNECT_TIMEOUT_S)
                 else:
@@ -421,6 +454,15 @@ class Radio:
                 self.me = info.get("num")
                 self.connected = True
                 self._fails = 0
+                self._panel_emit({"type": "conexion", "conectado": True, "mk3": self.mk3})
+                if not self.mk3:
+                    # El ev=hola sale 3 s después de abrir la conexión y, por Bluetooth, la base tarda más en
+                    # terminar de conectarse: se pierde. Un ping lo resuelve: un MK3 contesta ev=pong.
+                    try:
+                        self.iface.sendData(f"{PANEL_PREFIX}t=ping".encode(), destinationId=self.me,
+                                            portNum=PANEL_PORT, wantAck=False)
+                    except Exception as e:
+                        log.debug("Ping al panel: %s", e)
                 self.connected_at = time.time()
                 log.info("Conectado: %s", (info.get("user") or {}).get("longName"))
                 self._connected_at = time.time()
@@ -435,8 +477,14 @@ class Radio:
             except Exception as e:  # puerto ocupado, nodo reiniciándose…
                 log.warning("Sin conexión (%s); reintento en 5 s", e)
                 self._fails += 1
+            was, had = self.mk3, self.connected
             self.connected = False
             self.ble_rssi = None
+            self.mk3, self.mk3_hola = False, None
+            if had:
+                self._panel_emit({"type": "conexion", "conectado": False, "mk3": False})
+            if was:
+                log.info("Panel MK3: desconectado")
             self.emit({"type": "state", "state": self.state()})
             if self.iface:
                 # Con el Bluetooth muerto, close() puede no volver nunca (espera al enlace): no trabar
@@ -597,6 +645,44 @@ class Radio:
 
     # --- eventos ---
 
+    # --- panel del Calandria MK3 (puerto 324): la base transporta, Vlad decide ---
+
+    def _panel_emit(self, ev: dict):
+        for f in list(self.on_panel):
+            try:
+                f(ev)
+            except Exception:
+                log.exception("on_panel")
+
+    def _panel_event(self, text: str | None):
+        if not text or not text.startswith(PANEL_PREFIX):
+            return
+        fields = dict(kv.split("=", 1) for kv in text[len(PANEL_PREFIX):].split(";") if "=" in kv)
+        ev = fields.get("ev")
+        if ev in ("hola", "pong"):  # hola al conectar o despertar; pong si el hola se perdió (ver _loop)
+            first = not self.mk3
+            self.mk3 = True
+            if ev == "hola":
+                self.mk3_hola = time.time()
+            if first:
+                log.info("Panel MK3: el nodo es un MK3 (%s)", fields.get("motivo") or ev)
+                self._panel_emit({"type": "conexion", "conectado": True, "mk3": True})
+        if self.mk3:
+            self._panel_emit({"type": "evento", "texto": text})
+
+    def panel_state(self) -> dict:
+        return {"mk3": self.mk3, "conectado": self.connected, "ultimo_hola": self.mk3_hola}
+
+    def send_panel(self, msg) -> None:
+        """Una orden para el panel, tal cual la armó Vlad. Va al propio nodo, que no la transmite por radio."""
+        msg = panel_check(msg)
+        iface = self.iface
+        if not (iface and self.connected and self.me is not None):
+            raise RuntimeError("No hay nodo conectado")
+        if not self.mk3:
+            raise RuntimeError("El nodo conectado no es un MK3 (no saludó por el panel)")
+        iface.sendData(msg.encode("utf-8"), destinationId=self.me, portNum=PANEL_PORT, wantAck=False)
+
     def emit(self, ev: dict):
         for f in list(self.listeners):
             try:
@@ -641,6 +727,11 @@ class Radio:
         d = packet.get("decoded") or {}
         port = d.get("portnum")
         frm, to = packet.get("from"), packet.get("to", BROADCAST)
+        if port in (PANEL_PORT, str(PANEL_PORT)):
+            # Ni chat, ni nodos, ni grupo: solo el panel. Y solo lo que manda el propio nodo (el MK3).
+            if frm == self.me and frm is not None:
+                self._panel_event(panel_text(d.get("payload") or b""))
+            return
         self._measure(packet, frm)
         # La librería solo carga "visto por última vez" al conectar: después no lo toca. Como en la app, cada
         # paquete lo actualiza (y los saltos), así la lista se reordena sola con los últimos oídos arriba.
