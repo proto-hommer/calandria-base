@@ -30,7 +30,22 @@ DEFAULTS = {
     "per_minute": 6,                  # tope total de respuestas por minuto
     "public_per_minute": 2,           # tope en el canal público
     "history": 6,                     # mensajes previos de la conversación que ve el modelo
+    # Vlad (asistente del dueño, en su PC): contesta en vez del bot solo a los nodos del dueño, por mensaje directo
+    # o en el grupo si dicen "vlad". Interruptor aparte del bot común. El token queda en data/bot.json (fuera del repo).
+    "vlad": {"enabled": False, "url": "http://127.0.0.1:8899/mesh", "token": "", "nodos": []},
 }
+
+VLAD_RE = re.compile(r"\bvlad\b")
+VLAD_TIMEOUT_S = 120
+VLAD_AWAY = "(Vlad no está)"
+
+
+def node_id(v) -> int:
+    """"!1a2b3c4d", "1a2b3c4d" o un número: el número del nodo."""
+    if isinstance(v, int):
+        return v
+    v = str(v).strip().lower().lstrip("!")
+    return int(v, 16)
 
 SYSTEM = (
     "Sos {name}, un bot que responde mensajes en una red de radio LoRa Meshtastic, en Argentina. "
@@ -147,7 +162,11 @@ class Bot:
             self.cfg.update(json.loads(path.read_text("utf-8")))
         except (OSError, ValueError):
             pass
+        self.cfg["vlad"] = {**DEFAULTS["vlad"], **(self.cfg.get("vlad") or {})}
         self.q: queue.Queue = queue.Queue(maxsize=20)
+        # Vlad va por su cola: una consulta larga (hasta 2 min) no frena al bot común.
+        self.vq: queue.Queue = queue.Queue(maxsize=10)
+        self.vlad_status = {"last": None, "error": None, "answered": 0}
         self.last_by_sender: dict[int, float] = {}
         self.sent: deque = deque()          # horas de las respuestas del último minuto
         self.sent_public: deque = deque()
@@ -155,16 +174,42 @@ class Bot:
         self.web_asks: dict[str, deque] = {}
         radio.on_text.append(self._on_text)
         threading.Thread(target=self._worker, name="bot", daemon=True).start()
+        threading.Thread(target=self._vlad_worker, name="vlad", daemon=True).start()
         threading.Thread(target=self._keep_loaded, name="bot-warm", daemon=True).start()
 
     # --- configuración ---
 
     def view(self) -> dict:
-        return {**self.cfg, "status": self.status}
+        v = self.cfg["vlad"]
+        # El token no sale de la base: la página solo sabe si hay uno.
+        vlad = {**v, "token": "", "token_set": bool(v.get("token")), "status": self.vlad_status}
+        return {**self.cfg, "vlad": vlad, "status": self.status}
+
+    def _update_vlad(self, ch: dict):
+        v = dict(self.cfg["vlad"])
+        if "enabled" in ch:
+            v["enabled"] = bool(ch["enabled"])
+        if "url" in ch:
+            if not str(ch["url"]).startswith(("http://", "https://")):
+                raise ValueError("La dirección de Vlad empieza con http://")
+            v["url"] = str(ch["url"]).strip()
+        if ch.get("token"):  # vacío = dejar el que está
+            v["token"] = str(ch["token"]).strip()
+        if ch.get("clear_token"):
+            v["token"] = ""
+        if "nodos" in ch:
+            try:
+                v["nodos"] = sorted({f"!{node_id(n):08x}" for n in ch["nodos"] if str(n).strip()})
+            except ValueError:
+                raise ValueError("Nodos de Vlad: van como !1a2b3c4d")
+        self.cfg["vlad"] = v
 
     def update(self, changes: dict) -> dict:
         for k, v in changes.items():
             if k not in DEFAULTS:
+                continue
+            if k == "vlad":
+                self._update_vlad(v or {})
                 continue
             if k == "ollama" and not str(v).startswith(("http://", "https://")):
                 raise ValueError("La dirección de Ollama empieza con http://")
@@ -209,11 +254,22 @@ class Bot:
 
     def _on_text(self, m: dict):
         """Lo llama la radio por cada mensaje nuevo que llega (no los nuestros)."""
-        if not self.cfg["enabled"] or m["dir"] != "in" or m["from_num"] == self.radio.me:
+        if m["dir"] != "in" or m["from_num"] == self.radio.me:
             return
         if time.time() - self.radio.connected_at < 30:
             return  # recién conectados: el nodo nos pasa mensajes viejos que tenía guardados
         place = self._place(m)
+        if self._for_vlad(m, place):
+            if self._too_soon(m["from_num"]):
+                return
+            try:
+                self.vq.put_nowait((m, place))
+                self.last_by_sender[m["from_num"]] = time.time()
+            except queue.Full:
+                log.warning("Cola de Vlad llena: descarto")
+            return
+        if not self.cfg["enabled"]:
+            return
         mode = self.cfg.get(place) if place else "nunca"
         test = is_test(m["text"])
         if mode == "nunca" or (mode == "pruebas" and not test) or (mode == "nombrado" and not test and not self._named(m)):
@@ -221,15 +277,33 @@ class Bot:
         if self._looks_like_bot(m["from_num"]):
             log.info("No le contesto a otro bot (%s)", m["from_num"])
             return
-        now = time.time()
-        if now - self.last_by_sender.get(m["from_num"], 0) < self.cfg["per_sender_s"]:
-            log.info("Muy seguido de %s: no contesto", m["from_num"])
+        if self._too_soon(m["from_num"]):
             return
+        now = time.time()
         try:
             self.q.put_nowait((m, place, test))
             self.last_by_sender[m["from_num"]] = now
         except queue.Full:
             log.warning("Cola del bot llena: descarto")
+
+    def _too_soon(self, num: int) -> bool:
+        if time.time() - self.last_by_sender.get(num, 0) < self.cfg["per_sender_s"]:
+            log.info("Muy seguido de %s: no contesto", num)
+            return True
+        return False
+
+    def _for_vlad(self, m: dict, place: str | None) -> bool:
+        """Un nodo del dueño: por mensaje directo, siempre; en el grupo, si dice "vlad". El canal público, nunca."""
+        v = self.cfg["vlad"]
+        if not v.get("enabled") or place not in ("dm", "group"):
+            return False
+        try:
+            mine = {node_id(n) for n in v.get("nodos") or []}
+        except ValueError:
+            return False
+        if m["from_num"] not in mine:
+            return False
+        return place == "dm" or bool(VLAD_RE.search(plain(m["text"])))
 
     def _room(self, place: str) -> bool:
         now = time.time()
@@ -264,6 +338,55 @@ class Bot:
                 log.warning("Bot: %s", e)
                 self.status["error"] = str(e)
             self.radio.emit({"type": "bot", "bot": self.view()})
+
+    def _vlad_worker(self):
+        while True:
+            m, place = self.vq.get()
+            if not self._room(place):
+                log.info("Tope de respuestas por minuto: Vlad no contesta")
+                continue
+            origin = "vlad"
+            try:
+                answer = self._ask_vlad(m, place)
+                self.vlad_status.update(last=time.time(), error=None, answered=self.vlad_status["answered"] + 1)
+            except Exception as e:
+                log.warning("Vlad no responde (%s): contesta el bot", e)
+                self.vlad_status["error"] = str(e)
+                origin = "bot"
+                try:
+                    if is_test(m["text"]):
+                        me = self.radio.state().get("me") or {}
+                        nodes = {n["num"]: n for n in self.radio.nodes()}
+                        fallback = signal_report(m, me.get("short") or "La base", nodes, self.radio.me)
+                    else:
+                        fallback = self._ask(m, place)
+                except Exception as e2:
+                    log.warning("Bot tampoco: %s", e2)
+                    fallback = ""
+                answer = f"{VLAD_AWAY} {fallback}".strip()
+            try:
+                answer = cut_bytes(answer)
+                if answer:
+                    self.radio.send(m["conv"], answer, reply_id=m["pkt_id"], origin=origin)
+                    self.sent.append(time.time())
+            except Exception as e:
+                log.warning("Vlad: no pude mandar la respuesta (%s)", e)
+            self.radio.emit({"type": "bot", "bot": self.view()})
+
+    def _ask_vlad(self, m: dict, place: str) -> str:
+        v = self.cfg["vlad"]
+        n = next((n for n in self.radio.nodes() if n["num"] == m["from_num"]), {})
+        body = json.dumps({"texto": m["text"], "remitente": n.get("short") or f"{m['from_num'] & 0xFFFF:04x}",
+                           "nodo": f"!{m['from_num']:08x}", "lugar": "dm" if place == "dm" else "grupo"}).encode()
+        h = {"Content-Type": "application/json"}
+        if v.get("token"):
+            h["Authorization"] = f"Bearer {v['token']}"
+        req = urllib.request.Request(v["url"], body, h)
+        with urllib.request.urlopen(req, timeout=VLAD_TIMEOUT_S) as r:
+            text = (json.load(r) or {}).get("texto")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("respuesta vacía")
+        return text
 
     def _ask(self, m: dict, place: str) -> str:
         me = self.radio.state().get("me") or {}
