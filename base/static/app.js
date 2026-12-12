@@ -1188,6 +1188,7 @@ function linkCard() {
     try {
       const r = await api("/api/link/scan");
       const row = (title, sub, onclick) => { const b = el("button", "linkrow"); b.append(el("div", "", title), el("div", "label", sub)); b.onclick = onclick; return b; };
+      list.append(row("Automático", "Como el celular: se conecta solo al nodo que haya, por USB o Bluetooth emparejado", pick({}, "el nodo que haya")));
       list.append(el("div", "label", "Por USB"));
       if (!r.usb.length) list.append(el("p", "muted small", "No hay nada enchufado por USB."));
       for (const u of r.usb) list.append(row(u.port, u.name, pick({ port: u.port }, u.port)));

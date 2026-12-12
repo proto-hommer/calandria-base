@@ -17,7 +17,7 @@ from .store import Store
 
 def main():
     ap = argparse.ArgumentParser(prog="calandria-base", description="Cliente web para el nodo base")
-    ap.add_argument("--port", help="puerto serie del nodo (COM3); si falta, lo busca solo")
+    ap.add_argument("--port", help="puerto serie del nodo (COM3); si no se da ni --port ni --ble, busca solo: USB o Bluetooth emparejado")
     ap.add_argument("--ble", help="conectarse al nodo por Bluetooth: su nombre (ej. MC1B_dac0) o dirección")
     ap.add_argument("--http", type=int, default=8323, help="puerto de la página (8323)")
     ap.add_argument("--host", default="127.0.0.1",
@@ -47,14 +47,14 @@ def main():
     else:
         port, ble = a.port, a.ble
         saved = Path(a.db).parent / "conexion.json"
-        if not port and not ble and saved.is_file():  # el nodo que se eligió la última vez en la página
+        prefer = None
+        if not port and not ble and saved.is_file():  # el nodo de la última vez: se prueba primero
             import json
             try:
-                c = json.loads(saved.read_text(encoding="utf-8"))
-                port, ble = c.get("port"), c.get("ble")
+                prefer = json.loads(saved.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 pass
-        radio = Radio(store, port, ble)
+        radio = Radio(store, port, ble, prefer)
     bot = Bot(store, radio, Path(a.db).parent / "bot.json")
     host, password = a.host, None
     if a.lan or host not in ("127.0.0.1", "localhost"):

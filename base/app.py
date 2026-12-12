@@ -404,9 +404,7 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     @app.post("/api/link")
     def link_set(body: dict):
         port, ble = (body.get("port") or None), (body.get("ble") or None)
-        if not port and not ble:
-            raise HTTPException(400, "Elegí un nodo")
-        radio.set_link(port, ble)
+        radio.set_link(port, ble)  # sin ninguno: automático (USB o Bluetooth emparejado, el que haya)
         if link_file:
             link_file.write_text(json.dumps({"port": port, "ble": ble}), encoding="utf-8")
         return radio.link()

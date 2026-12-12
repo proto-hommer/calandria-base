@@ -91,6 +91,47 @@ async def _win_ble_rssi(address: str) -> int:
         dev.close()
 
 
+MESHTASTIC_SERVICE = "6ba1b218-15a8-461f-9fa8-5dcae273eafd"
+
+
+async def _win_paired_nodes() -> list[dict]:
+    """Nodos Meshtastic emparejados con Windows: los que tienen el servicio de Meshtastic en la lista que
+    Windows guardó al emparejar. Primero los que Windows tiene conectados (esos no se anuncian)."""
+    import uuid
+    from winrt.windows.devices.bluetooth import BluetoothCacheMode, BluetoothConnectionStatus, BluetoothLEDevice
+    from winrt.windows.devices.enumeration import DeviceInformation
+    infos = await DeviceInformation.find_all_async(BluetoothLEDevice.get_device_selector_from_pairing_state(True), [])
+    out = []
+    for info in infos:
+        dev = await BluetoothLEDevice.from_id_async(info.id)
+        if dev is None:
+            continue
+        try:
+            res = await dev.get_gatt_services_for_uuid_async(uuid.UUID(MESHTASTIC_SERVICE), BluetoothCacheMode.CACHED)
+            if res is None or res.services is None or len(res.services) == 0:
+                if "meshtastic" not in (dev.name or "").lower():
+                    continue
+            a = "%012X" % dev.bluetooth_address
+            out.append({"address": ":".join(a[i:i + 2] for i in range(0, 12, 2)), "name": dev.name or a,
+                        "connected": dev.connection_status == BluetoothConnectionStatus.CONNECTED})
+        except Exception:
+            continue
+        finally:
+            dev.close()
+    return sorted(out, key=lambda d: not d["connected"])
+
+
+def paired_nodes() -> list[dict]:
+    if sys.platform != "win32":
+        return []
+    import asyncio
+    try:
+        return asyncio.run(_win_paired_nodes())
+    except Exception as e:
+        log.debug("No pude leer los emparejados de Windows: %s", e)
+        return []
+
+
 async def _win_ble_unpair(address: str) -> None:
     dev = await _win_ble_device(address)
     try:
@@ -123,6 +164,11 @@ def _ble_interface():
             try:
                 return super().find_device(address)
             except BLEInterface.BLEError:
+                if address and not re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", address):
+                    # Por nombre: si Windows lo tiene emparejado, sacar la dirección de ahí.
+                    match = [d for d in paired_nodes() if d["name"].lower() == address.lower()]
+                    if match:
+                        address = match[0]["address"]
                 if address and re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", address):
                     import asyncio
                     if asyncio.run(_win_ble_info(address))["paired"]:
@@ -215,10 +261,15 @@ def parse_antenna(payload) -> dict | None:
     return {"gainDbi": gain, "heightM": height, "cableDb": cable, "txDbm": tx, "gpsHeight": len(v) > 4 and v[4] == "1"}
 
 class Radio:
-    def __init__(self, store: Store, port: str | None, ble: str | None = None):
+    def __init__(self, store: Store, port: str | None, ble: str | None = None, prefer: dict | None = None):
         self.store = store
         self.port = port
         self.ble = ble  # nombre o dirección Bluetooth del nodo (en vez de USB)
+        self._ble_address = None
+        # El nodo de la última vez: en automático se prueba primero, pero si no está se busca otro.
+        self.prefer = {k: v for k, v in (prefer or {}).items() if k in ("port", "ble") and v}
+        self._fails = 0
+        self.auto_now = None  # en automático: a qué se conectó (USB COM4, Bluetooth MC1B_dac0…)
         self.iface: SerialInterface | None = None
         self.me: int | None = None
         self.connected = False
@@ -242,8 +293,10 @@ class Radio:
     # --- con qué nodo se conecta (USB o Bluetooth), elegible desde la página ---
 
     def link(self) -> dict:
-        return {"port": self.port, "ble": self.ble, "connected": self.connected,
-                "now": f"Bluetooth {self.ble}" if self.ble else (self.port or "USB (lo busca solo)")}
+        now = (f"Bluetooth {self.ble}" if self.ble else self.port) or "Automático: USB o Bluetooth emparejado"
+        if not self.ble and not self.port and self.auto_now:
+            now += f" (ahora {self.auto_now})"
+        return {"port": self.port, "ble": self.ble, "connected": self.connected, "now": now}
 
     @staticmethod
     def scan_usb() -> list[dict]:
@@ -272,6 +325,10 @@ class Radio:
                     d["paired"] = asyncio.run(_win_ble_info(d["address"]))["paired"]
                 except Exception:
                     d["paired"] = None
+            # Los emparejados que Windows tiene conectados no se anuncian: sumarlos igual.
+            seen = {d["address"].upper() for d in out}
+            out += [{"address": d["address"], "name": d["name"], "rssi": None, "paired": True}
+                    for d in paired_nodes() if d["address"].upper() not in seen]
         return out
 
     @staticmethod
@@ -294,6 +351,9 @@ class Radio:
     def set_link(self, port: str | None, ble: str | None):
         """Cambiar de nodo sin reiniciar el programa: se suelta el actual (avisándole) y se conecta al nuevo."""
         self.port, self.ble = (port or None), (ble or None)
+        if self.port or self.ble:
+            self.prefer = {"port": self.port, "ble": self.ble}
+        self._fails = 0
         if self.iface is not None:
             iface, self.iface, self.connected = self.iface, None, False
             threading.Thread(target=iface.close, daemon=True).start()
@@ -312,37 +372,69 @@ class Radio:
         t.join(3)
         log.info("Desconectado del nodo")
 
+    def _pick(self):
+        """A qué conectarse. Lo elegido a mano manda; si no, como el celular: el nodo que haya. Primero
+        USB, después un nodo Meshtastic emparejado con Windows (el que Windows tenga conectado primero)."""
+        if self.ble:
+            return None, self.ble, self.ble
+        if self.port:
+            return self.port, None, self.port
+        cands = [(p, None, f"USB {p}") for p in findPorts(True)]
+        cands += [(None, d["address"], f"Bluetooth {d['name']}") for d in paired_nodes()]
+        if self.prefer.get("port") and self.prefer["port"] in [c[0] for c in cands]:
+            cands.sort(key=lambda c: c[0] != self.prefer["port"])
+        elif self.prefer.get("ble"):
+            want = self.prefer["ble"].lower()
+            cands.sort(key=lambda c: not (c[1] and (c[1].lower() == want or c[2].lower() == f"bluetooth {want}")))
+        if not cands:
+            return None, None, None
+        return cands[self._fails % len(cands)]  # si uno falla, la próxima vez prueba el siguiente
+
     def _loop(self):
+        quiet = 0
         while True:
-            port = None if self.ble else (self.port or next(iter(findPorts(True)), None))
-            if port is None and not self.ble:
-                log.warning("No encuentro el nodo por USB; reintento en 10 s")
+            try:
+                port, ble, label = self._pick()
+            except Exception as e:  # que un error al buscar no deje la base sin conexión para siempre
+                log.warning("Error buscando el nodo (%s); reintento en 10 s", e)
                 time.sleep(10)
                 continue
+            if port is None and ble is None:
+                if quiet % 6 == 0:  # no llenar el registro: avisar cada minuto
+                    log.warning("No encuentro ningún nodo (ni por USB ni emparejado por Bluetooth); sigo buscando")
+                quiet += 1
+                time.sleep(10)
+                continue
+            quiet = 0
+            auto = not self.ble and not self.port
             try:
-                log.info("Conectando a %s…", f"Bluetooth {self.ble}" if self.ble else port)
+                log.info("Conectando a %s…", f"Bluetooth {ble}" if ble and not auto else label)
                 self._lost.clear()
-                if self.ble:
-                    self.iface = _ble_interface()(self.ble, timeout=CONNECT_TIMEOUT_S)
+                if ble:
+                    self.iface = _ble_interface()(ble, timeout=CONNECT_TIMEOUT_S)
                 else:
                     self.iface = SerialInterface(port, timeout=CONNECT_TIMEOUT_S)
+                self.auto_now = label if auto else None
+                self._ble_address = ble
                 self._watch(self.iface)
                 info = self.iface.getMyNodeInfo() or {}
                 self.me = info.get("num")
                 self.connected = True
+                self._fails = 0
                 self.connected_at = time.time()
                 log.info("Conectado: %s", (info.get("user") or {}).get("longName"))
                 self._connected_at = time.time()
                 for n in (self.iface.nodes or {}).values():
                     self.store.save_node(node_view(n))
                 self.emit({"type": "state", "state": self.state()})
-                if self.ble:
+                if ble:
                     threading.Thread(target=self._ble_rssi_loop, args=(self.iface,), daemon=True).start()
                 threading.Thread(target=self._watchdog, args=(self.iface,), daemon=True).start()
                 threading.Timer(10, self._share_quiet).start()
                 self._lost.wait()
             except Exception as e:  # puerto ocupado, nodo reiniciándose…
                 log.warning("Sin conexión (%s); reintento en 5 s", e)
+                self._fails += 1
             self.connected = False
             self.ble_rssi = None
             self.emit({"type": "state", "state": self.state()})
@@ -414,9 +506,9 @@ class Radio:
         En Mac la da CoreBluetooth con el enlace abierto; en Windows, la propiedad SignalStrength del
         dispositivo; en Linux no hay cómo."""
         backend = getattr(getattr(getattr(iface, "client", None), "bleak_client", None), "_backend", None)
-        if sys.platform == "win32" and self.ble and not hasattr(backend, "get_rssi"):
+        if sys.platform == "win32" and self._ble_address and not hasattr(backend, "get_rssi"):
             import asyncio
-            address = getattr(backend, "address", None) or self.ble
+            address = getattr(backend, "address", None) or self._ble_address
 
             class _Win:
                 @staticmethod
@@ -1045,7 +1137,7 @@ class Radio:
                 "positionSecs": c.position.position_broadcast_secs, "fixedPosition": c.position.fixed_position,
                 "gpsMode": config_pb2.Config.PositionConfig.GpsMode.Name(c.position.gps_mode),
                 "nodeInfoSecs": c.device.node_info_broadcast_secs, "role": self.role(),
-                "connection": f"Bluetooth {self.ble}" if self.ble else "USB"}
+                "connection": f"Bluetooth {self._ble_address}" if self._ble_address else "USB"}
 
     def set_base_config(self, body: dict):
         node = self._need()

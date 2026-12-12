@@ -181,7 +181,7 @@ como `http://192.168.1.19:8323`) y la clave de **base**. No queda abierta a inte
 
 | Opción | Qué hace |
 |---|---|
-| `--port COM3` | El puerto USB del nodo. Si no lo ponés, lo busca solo. |
+| `--port COM3` | El puerto USB del nodo. **Sin `--port` ni `--ble` se conecta sola, como el celular:** al nodo enchufado por USB o, si no hay, a uno emparejado por Bluetooth (primero el de la última vez). |
 | `--ble NOMBRE` | El nodo **por Bluetooth** en vez de USB (su nombre o dirección; tiene que estar emparejado). Mientras la PC lo tiene, el celular no se le puede conectar por Bluetooth. **Experimental:** en Windows la conexión con nodos ESP32 se abre y se cierra sin terminar (mejor USB); en Mac anda, y si se traba, olvidá el nodo en Bluetooth y emparejalo de nuevo. |
 | `--lan` | Abre la página para los aparatos de la misma red (es lo que hace `iniciar`). |
 | `--http 8323` | El puerto de la página. |
