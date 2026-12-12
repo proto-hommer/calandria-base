@@ -309,6 +309,7 @@ class Radio:
         # Panel MK3: la base solo transporta entre Vlad y el nodo. Se activa cuando el nodo saluda (ev=hola).
         self.mk3 = False
         self.mk3_hola: float | None = None
+        self.panel_clients = 0  # cuántos escuchan los eventos (Vlad); lo lleva base/panel.py
         self.on_panel: list[Callable[[dict], None]] = []  # {"type": "evento", "texto"} y {"type": "conexion", ...}
         self._lost = threading.Event()
         self.trace = {"node": None, "state": None, "sent": 0.0, "result": None}  # la última "Trazar ruta"
@@ -610,7 +611,8 @@ class Radio:
         if self.iface and self.me is not None:
             n = (self.iface.nodesByNum or {}).get(self.me)
             me = node_view(n) if n else {"num": self.me}
-        return {"connected": self.connected, "me": me, "channels": self.channels(), "bleRssi": self.ble_rssi}
+        return {"connected": self.connected, "me": me, "channels": self.channels(), "bleRssi": self.ble_rssi,
+                "panel": {"mk3": self.mk3, "clientes": self.panel_clients}}
 
     def _groups(self) -> list[tuple[int, str]]:
         """(índice, huella) de cada canal privado (grupo) de la base."""
@@ -667,6 +669,7 @@ class Radio:
             if first:
                 log.info("Panel MK3: el nodo es un MK3 (%s)", fields.get("motivo") or ev)
                 self._panel_emit({"type": "conexion", "conectado": True, "mk3": True})
+                self.emit({"type": "state", "state": self.state()})
         if self.mk3:
             self._panel_emit({"type": "evento", "texto": text})
 

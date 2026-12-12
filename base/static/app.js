@@ -178,7 +178,8 @@ function convTitle(conv) {
 function renderTop() {
   $("meShort").textContent = S.me?.short || "—";
   $("conn").classList.toggle("on", S.connected);
-  $("connText").textContent = S.connected ? "enlazado" : "sin enlace";
+  const p = S.connected && S.panel?.mk3 ? ` · panel MK3${S.panel.clientes ? " (Vlad escuchando)" : ""}` : "";
+  $("connText").textContent = (S.connected ? "enlazado" : "sin enlace") + p;
   $("bleDots").replaceChildren(...(S.connected && S.bleRssi != null ? [dotsSvg(S.bleRssi)] : []));
   const group = S.channels.find((c) => c.primary && !c.public);
   $("stGroup").textContent = group?.name || "—";
@@ -201,7 +202,7 @@ function renderConvs() {
     const body = el("div", "body");
     const name = el("div", "name");
     name.append(el("span", "t", convTitle(conv)), el("span", "when", last ? hhmm(last.ts) : ""));
-    const who = last ? (last.dir === "out" ? (last.origin === "bot" ? "Bot: " : "Vos: ") : conv.startsWith("ch:") ? nodeShort(last.from_num) + ": " : "") : "";
+    const who = last ? (last.dir === "out" ? (last.origin === "bot" ? "Bot: " : last.origin === "vlad" ? "Vlad: " : "Vos: ") : conv.startsWith("ch:") ? nodeShort(last.from_num) + ": " : "") : "";
     body.append(name, el("div", "sub", last ? who + last.text : "Sin mensajes"));
     li.append(body);
     const list = S.msgs.get(conv);
@@ -302,6 +303,7 @@ function renderMsgs() {
     b.append(coordText(m.text));
     const meta = el("div", "meta");
     if (m.origin === "bot") meta.append(el("span", "bot", "BOT"));
+    if (m.origin === "vlad") meta.append(el("span", "bot", "VLAD"));
     let t = hhmm(m.ts);
     if (!mine && m.hops != null) t += " · " + hopsText(m.hops) + (m.hops === 0 && m.snr != null ? ` · SNR ${m.snr}` : "");
     if (mine) t += statusText(m);
@@ -1374,6 +1376,35 @@ document.querySelectorAll("#botView input[data-n]").forEach((i) => (i.onchange =
 $("botOn").onchange = () => setBot({ enabled: $("botOn").checked });
 $("botModel").onchange = () => setBot({ model: $("botModel").value.trim() });
 $("botOllama").onchange = () => setBot({ ollama: $("botOllama").value.trim().replace(/\/+$/, "") });
+$("vladOn").onchange = () => setBot({ vlad: { enabled: $("vladOn").checked } });
+$("vladUrl").onchange = () => setBot({ vlad: { url: $("vladUrl").value.trim() } });
+$("vladToken").onchange = () => { const t = $("vladToken").value.trim(); $("vladToken").value = ""; if (t) setBot({ vlad: { token: t } }); };
+const nodeId = (num) => "!" + (num >>> 0).toString(16).padStart(8, "0");
+function renderVlad(v) {
+  if (!v) return;
+  S.vlad = v;
+  $("vladOn").checked = v.enabled;
+  if (document.activeElement !== $("vladUrl")) $("vladUrl").value = v.url;
+  $("vladToken").placeholder = v.token_set ? "guardado (escribí otro para cambiarlo)" : "el que te dio Vlad";
+  const mine = new Set(v.nodos || []);
+  // Los del grupo (no la base) y los que ya estaban anotados aunque hoy no aparezcan.
+  const list = [...S.nodes.values()].filter((n) => n.member && !isMe(n)).map((n) => [nodeId(n.num), n.short || nodeId(n.num), n.long || ""]);
+  for (const id of mine) if (!list.some(([i]) => i === id)) list.push([id, id, "(no está en la lista de nodos)"]);
+  const box = $("vladNodes");
+  box.replaceChildren(...list.map(([id, short, long]) => {
+    const l = el("label", "switch"), c = el("input");
+    c.type = "checkbox"; c.checked = mine.has(id);
+    c.onchange = () => { const s = new Set(mine); c.checked ? s.add(id) : s.delete(id); setBot({ vlad: { nodos: [...s] } }); };
+    l.append(c, el("span", "", `${short} ${long ? "· " + long : ""} (${id})`));
+    return l;
+  }));
+  if (!list.length) box.append(el("p", "muted", "Todavía no hay nodos del grupo."));
+  const st = v.status || {};
+  const parts = [v.enabled ? "prendido" : "apagado", `${st.answered || 0} respuestas`];
+  if (st.last) parts.push(`última ${hhmm(st.last)}`);
+  $("vladStatus").textContent = parts.join(" · ") + (st.error ? ` · ✗ ${st.error}` : "");
+  $("vladStatus").classList.toggle("err", !!st.error);
+}
 async function setBot(changes) {
   try { renderBot(await api("/api/bot", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) })); }
   catch (e) { $("botStatus").textContent = "✗ " + e.message; $("botStatus").classList.add("err"); }
@@ -1390,11 +1421,12 @@ function renderBot(b) {
   if (st.last) parts.push(`última ${hhmm(st.last)}`);
   $("botStatus").textContent = parts.join(" · ") + (st.error ? ` · ✗ ${st.error}` : "");
   $("botStatus").classList.toggle("err", !!st.error);
+  renderVlad(b.vlad);
 }
 
 // --- estado y tiempo real ---
 function applyState(st) {
-  S.connected = st.connected; S.me = st.me || S.me; S.bleRssi = st.bleRssi ?? null;
+  S.connected = st.connected; S.me = st.me || S.me; S.bleRssi = st.bleRssi ?? null; S.panel = st.panel || null;
   if (st.channels?.length) S.channels = st.channels;
   renderTop(); updateBytes(); renderConvs();
 }
@@ -1409,7 +1441,7 @@ function onMessage(m) {
   renderConvs();
 }
 let nodesTimer = null;
-function scheduleNodes() { clearTimeout(nodesTimer); nodesTimer = setTimeout(() => { renderNodes(); renderTop(); renderMap(); renderConvs(); }, 300); }
+function scheduleNodes() { clearTimeout(nodesTimer); nodesTimer = setTimeout(() => { renderNodes(); renderTop(); renderMap(); renderConvs(); if (S.vlad && !$("botView").classList.contains("hidden")) renderVlad(S.vlad); }, 300); }
 function rerenderAll() { renderTop(); renderNodes(); renderConvs(); renderMsgs(); if (MAP.map) { MAP.markers.forEach((m) => m.remove()); MAP.markers.clear(); renderMap(); renderLegend(); renderWaypoints(); } }
 
 function connectWs() {

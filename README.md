@@ -126,6 +126,15 @@ bytes), una vez por persona cada 20 s, 6 por minuto y 2 en el público; nunca le
 "bot" en el nombre (para que dos bots no se respondan para siempre) e ignora lo que el nodo tenía guardado
 al conectarse.
 
+**Vlad (opcional).** Si en la PC tenés a Vlad, un asistente propio, puede contestarles él a **tus** nodos
+en vez del bot: siempre por mensaje privado, y en el grupo cuando el mensaje dice "vlad". A los demás les
+sigue contestando el bot, con los mismos topes. Se prende aparte, en **Bot → Vlad**, donde ponés su
+dirección, su token y tildás tus nodos; viene apagado. Si Vlad no contesta, responde el bot con "(Vlad no está)".
+
+**Panel del Calandria MK3.** Si el nodo de la base es un Calandria MK3, la base hace de puente entre su
+pantalla y un programa de la misma PC (Vlad): le pasa lo que hay que mostrar y le devuelve lo que pasa en la
+perilla. La base no decide nada, solo transporta. Arriba dice "panel MK3" cuando lo reconoce.
+
 <p><img src="docs/img/titulos/s-entrar-y-usuarios.png" alt="Entrar y usuarios" height="26"/></p>
 
 Desde la PC de la base se entra directo. Desde otro aparato, después de la intro:
@@ -198,8 +207,19 @@ como `http://192.168.1.19:8323`) y la clave de **base**. No queda abierta a inte
                                │
                                ├─ data/base.db: mensajes, posiciones, mediciones, waypoints
                                ├─ data/dem y data/landcover: relieve, monte y ciudad (se bajan una vez)
-                               └─ el bot: le pregunta a Ollama (en esa PC o en otra)
+                               ├─ el bot: le pregunta a Ollama (en esa PC o en otra)
+                               └─ Vlad y el panel del MK3: solo programas de esta misma PC
 ```
+
+Para quien programa el otro lado (Vlad), todo solo desde `127.0.0.1` y con `Authorization: Bearer <token>`:
+
+| Qué | Cómo |
+|---|---|
+| Panel del MK3 | `POST /api/panel` con `{"msg": "MK3/1;t=ojos;cara=pensando"}` (máx. 233 bytes); `GET /api/panel/eventos` (SSE: cada mensaje del MK3 tal cual, más `event: conexion`); `GET /api/panel/estado`. Token en `data/panel.json`, que la base crea sola. Formato: el contrato del MK3 en su firmware. |
+| Vlad como bot | La base le hace `POST` a su dirección con `{"texto", "remitente", "nodo": "!xxxxxxxx", "lugar": "dm" o "grupo"}` y espera `{"texto": "respuesta"}` (hasta 2 min). |
+
+Mientras alguien escucha los eventos, la base le manda un "sigo acá" al MK3 cada 30 s; si no escucha nadie,
+no, y el MK3 se duerme solo a los 3 minutos.
 
 Python con la librería oficial [meshtastic](https://github.com/meshtastic/python), FastAPI y una página sin
 frameworks (Leaflet para el mapa). Las cuentas de alcance, perfil y cobertura son las de CalandriApp,
@@ -214,6 +234,8 @@ pasadas a Python con numpy.
 - "Sin usuario" deja leer el chat del grupo y ver las posiciones a quien llegue a la página: por eso no
   queda abierta a internet.
 - El bot no ve el mapa ni los mensajes de nadie más que la conversación en la que contesta.
+- Los tokens de Vlad y del panel quedan en `data/` (nunca en el repo) y no llegan a la página. El panel solo
+  se maneja desde la PC de la base, aunque la página esté abierta a la red de tu casa.
 
 <a id="lo-que-viene"></a>
 <p><img src="docs/img/titulos/lo-que-viene.png" alt="Lo que viene" width="100%"/></p>

@@ -69,6 +69,7 @@ class Panel:
         q: asyncio.Queue = asyncio.Queue()
         self.loop = asyncio.get_running_loop()
         self.clients.add(q)
+        self._count()
         log.info("Panel MK3: se conectó un cliente de eventos (%d)", len(self.clients))
         try:
             s = self.radio.panel_state()
@@ -84,7 +85,12 @@ class Panel:
                 yield _sse(ev)
         finally:
             self.clients.discard(q)
+            self._count()
             log.info("Panel MK3: se fue un cliente de eventos (%d)", len(self.clients))
+
+    def _count(self):
+        self.radio.panel_clients = len(self.clients)
+        self.radio.emit({"type": "state", "state": self.radio.state()})
 
     def _ping(self):
         try:

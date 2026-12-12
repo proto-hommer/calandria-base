@@ -122,6 +122,20 @@
       <p class="botstatus" id="botStatus"></p>
     </div>
     <div class="card">
+      <h2>Vlad</h2>
+      <p class="muted">Si tenés a Vlad (tu asistente) en esta PC, les contesta él a <b>tus</b> nodos en vez del bot:
+        siempre por mensaje privado, y en el grupo cuando el mensaje dice <b>vlad</b>. A los demás les sigue
+        contestando el bot. Anda aunque el bot esté apagado. Si Vlad no responde, contesta el bot con "(Vlad no está)".</p>
+      <label class="switch"><input type="checkbox" id="vladOn"> <span>Vlad prendido</span></label>
+      <div class="grid">
+        <label><span class="label">Dirección de Vlad</span><input id="vladUrl" type="text" placeholder="http://127.0.0.1:8899/mesh"></label>
+        <label><span class="label">Token de Vlad</span><input id="vladToken" type="password" autocomplete="off"></label>
+      </div>
+      <span class="label">Tus nodos (los que hablan con Vlad)</span>
+      <div id="vladNodes" class="vladnodes"></div>
+      <p class="botstatus" id="vladStatus"></p>
+    </div>
+    <div class="card">
       <h2>Usuarios</h2>
       <p class="muted">Desde otro aparato, después de la intro se entra con usuario y contraseña, o "sin usuario".
         <b>Sin usuario</b>: mensajes, mapa, nodos y grupo, sin el bot de IA y sin cambiar nada de la configuración.
