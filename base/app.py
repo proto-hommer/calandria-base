@@ -7,15 +7,16 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import base64
 
 from . import terrain
-from .auth import COOKIE, LOGIN_PAGE, Auth
+from .auth import COOKIE, LOCAL, LOGIN_PAGE, Auth
 from .bot import Bot
+from .panel import Panel
 from .radio import Radio
 from .store import Store
 import logging
@@ -29,6 +30,10 @@ class AskBody(BaseModel):
     messages: list[dict]
 
 
+class PanelBody(BaseModel):
+    msg: str
+
+
 class SendBody(BaseModel):
     conv: str
     text: str
@@ -38,6 +43,7 @@ class SendBody(BaseModel):
 def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.Tiles,
                data_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="Calandria Base", docs_url=None, redoc_url=None)
+    panel = Panel(radio, data_dir or Path("data/demo"))
     clients: set[asyncio.Queue] = set()
     loop: dict = {}
     OPEN = {"/login", "/login/invitado", "/static/style.css", "/static/intro.js"}
@@ -61,6 +67,14 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     async def guard(request: Request, call_next):
         host = request.client.host if request.client else None
         path = request.url.path
+        if path.startswith("/api/panel"):
+            # El panel del MK3 lo maneja un programa de esta PC (Vlad): nunca desde la red, aunque la base
+            # escuche en la LAN, y siempre con su token (así tampoco puede una página web abierta en el navegador).
+            if (host or "") not in LOCAL:
+                return JSONResponse({"ok": False, "error": "Solo desde esta PC"}, 403)
+            if not panel.authorized(request.headers.get("authorization")):
+                return JSONResponse({"ok": False, "error": "Falta el token del panel (data/panel.json)"}, 401)
+            return await call_next(request)
         who = auth.who(host, request.cookies.get(COOKIE))
         request.state.who = who
         if path in OPEN or (who and allowed(who[1], request.method, path)):
@@ -152,6 +166,26 @@ def create_app(store: Store, radio: Radio, bot: Bot, auth: Auth, tiles: terrain.
     @app.on_event("shutdown")
     def _shutdown():
         radio.close()
+
+    @app.post("/api/panel")
+    def panel_send(body: PanelBody):
+        try:
+            radio.send_panel(body.msg)
+        except (ValueError, RuntimeError) as e:
+            return JSONResponse({"ok": False, "error": str(e)}, 400 if isinstance(e, ValueError) else 409)
+        except Exception as e:
+            log.warning("Panel MK3: no pude mandar (%s)", e)
+            return JSONResponse({"ok": False, "error": f"No pude mandar ({e})"}, 503)
+        return {"ok": True}
+
+    @app.get("/api/panel/eventos")
+    def panel_events():
+        return StreamingResponse(panel.stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.get("/api/panel/estado")
+    def panel_state():
+        return panel.state()
 
     @app.get("/api/state")
     def state():
